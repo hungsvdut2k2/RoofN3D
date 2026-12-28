@@ -15,10 +15,11 @@ import torch
 from torch.utils.data import DataLoader
 
 from roof3d.config import TrainConfig
-from roof3d.data.dataset import Roof3DDataset
+from roof3d.data.dataset import Roof3DDataset, quarter_patches
 from roof3d.data.tiles import DEV_REGION, train_patches
 from roof3d.evaluate import score_dev
 from roof3d.models.unet import RoofUnet
+from roof3d.training.ideas import OUTPUTS
 from roof3d.training.trainer import Trainer
 
 
@@ -43,10 +44,12 @@ def main() -> None:
         "pin_memory": torch.cuda.is_available(),
         "persistent_workers": config.num_workers > 0,
     }
-    train_loader = DataLoader(Roof3DDataset(split_dir, train_patches()), shuffle=True, drop_last=True, **options)
+    patches = quarter_patches() if config.quarter else train_patches()
+    train_loader = DataLoader(Roof3DDataset(split_dir, patches), shuffle=True, drop_last=True, **options)
     dev_loader = DataLoader(Roof3DDataset(split_dir, DEV_REGION.patches), **options)
 
-    trainer = Trainer(RoofUnet(config.encoder, config.use_dsm, config.pretrained, config.height_detail), config)
+    model = (config.encoder, config.use_dsm, config.pretrained, config.height_detail, OUTPUTS[config.idea])
+    trainer = Trainer(RoofUnet(*model), config)
     checkpoint = Path(config.run_dir) / "last.pt"
     if checkpoint.exists():
         trainer.load(checkpoint)

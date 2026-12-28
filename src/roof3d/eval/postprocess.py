@@ -40,16 +40,19 @@ def drop_small_sections(instances: np.ndarray) -> np.ndarray:
     return instances
 
 
-def split_by_probability(prob: np.ndarray, task: str, threshold: float, line_radius: int) -> np.ndarray:
+def split_by_probability(
+    prob: np.ndarray, task: str, threshold: float, line_radius: int, line: np.ndarray | None = None
+) -> np.ndarray:
     """(4, H, W) class probabilities -> (H, W) instance numbers. Not in the papers.
 
     split_instances only sees the most likely class, so a line with probability .4 on a roof with .6 is
     lost and two roofs become one. Here a pixel belongs to a line from `threshold` on, and the roofs then
-    grow back until they meet where a line is most likely.
+    grow back until they meet where a line is most likely. `line` replaces the line probability by another map.
     """
     if task not in ("section", "plane"):
         raise ValueError(f"unknown task {task!r}")
-    line = prob[SECTION_LINE] + (prob[PLANE_LINE] if task == "plane" else 0)
+    if line is None:
+        line = prob[SECTION_LINE] + (prob[PLANE_LINE] if task == "plane" else 0)
     roof = prob.argmax(0) != BACKGROUND
     lines = line >= threshold
     thick_lines = isotropic_dilation(lines, line_radius) if lines.any() else lines

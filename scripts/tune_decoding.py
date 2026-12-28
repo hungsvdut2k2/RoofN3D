@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 from pycocotools import mask as coco_mask
 
-from roof3d.data.labels import BACKGROUND
+from roof3d.data.labels import BACKGROUND, CLASS_NAMES
 from roof3d.data.tiles import DEV_REGION
 from roof3d.eval.metrics import encode_instances, instance_metrics
 from roof3d.eval.postprocess import instance_scores, split_by_probability, split_instances
@@ -27,10 +27,17 @@ TASKS = ("plane", "section")
 # (line threshold, line radius). Without a threshold: the papers' way, where the most likely class wins.
 PLAIN = [(None, radius) for radius in (3, 6)]
 SOFT = [(threshold, radius) for threshold in (0.03, 0.05, 0.07, 0.1, 0.15, 0.2) for radius in (0, 1, 2, 3)]
+# For networks with extra outputs (training/ideas.py); their maps rise from 0 inside a roof to 1 on its edge.
+OWN = [("own", threshold, radius) for threshold in (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9) for radius in (0, 1, 2)]
 PLACES = ("all", "left", "right")
 
 
 def split(prob: np.ndarray, task: str, setting: tuple) -> np.ndarray:
+    if setting[0] == "own":  # the edge map of the network's extra outputs instead of the line probability
+        _, threshold, radius = setting
+        edges = prob[len(CLASS_NAMES) + TASKS.index(task)]
+        return split_by_probability(prob[: len(CLASS_NAMES)], task, threshold, radius, edges)
+    prob = prob[: len(CLASS_NAMES)]
     threshold, radius = setting
     if threshold is None:
         return split_instances(prob.argmax(0), task, radius)

@@ -14,6 +14,7 @@ class TrainConfig:
     use_dsm: bool = True  # False = RGB only, the comparison model
     height_detail: bool = False  # True = the full-size height map also helps to draw the lines; not in the papers
     zoom: int = 1  # 2 = the network sees everything twice as large; not in the papers
+    idea: str = "none"  # "cldice", "distance" or "embedding", see training/ideas.py; not in the papers
     topo_loss: bool = True  # the paper's "-Topo" variant, best on roof planes
 
     # Optimisation. The 2024 paper gives AdamW and the weight decay. The learning rate, its decay and
@@ -24,6 +25,8 @@ class TrainConfig:
     weight_decay: float = 1e-4
     epochs: int = 150
     batch_size: int = 8
+    quarter: bool = False  # True = train on a fixed quarter of the patches, for quick comparisons
+    score_from: int = 1  # the first epoch that is scored on dev; earlier epochs save that time
     grad_accum_steps: int = 1
 
     # Safeguards of our own; the papers do not mention them.

@@ -14,7 +14,8 @@ from torch.utils.data import DataLoader
 
 from roof3d.config import TrainConfig
 from roof3d.data.augment import augment
-from roof3d.data.labels import LINE_RADIUS, make_labels
+from roof3d.data.labels import CLASS_NAMES, LINE_RADIUS, make_labels
+from roof3d.training.ideas import extra_loss
 from roof3d.training.losses import RoofLoss
 from roof3d.zoom import enlarge_ids, predict
 
@@ -44,12 +45,17 @@ class Trainer:
             self.amp_dtype = torch.bfloat16 if modern else torch.float16
         self.scaler = torch.amp.GradScaler(enabled=self.amp_dtype == torch.float16)
 
-    def compute_loss(self, image: torch.Tensor, label: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """The loss and the network's output."""
+    def compute_loss(
+        self, image: torch.Tensor, label: torch.Tensor, ids: torch.Tensor | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """The loss and the network's output. The loss of config.idea is included only if `ids` are given."""
         amp = torch.autocast("cuda", self.amp_dtype) if self.amp_dtype else contextlib.nullcontext()
         with amp:
             output = self.model(image)
-            loss = self.loss(output, label)
+            scores, extra = output[:, : len(CLASS_NAMES)], output[:, len(CLASS_NAMES) :]
+            loss = self.loss(scores, label)
+            if ids is not None and self.config.idea != "none":
+                loss = loss + extra_loss(self.config.idea, scores, extra, label, ids, self.config.zoom)
         if not torch.isfinite(loss):
             # Keep the evidence: with these weights and images the failure can be repeated and examined.
             evidence = Path(self.config.run_dir) / "failed.pt"
@@ -91,7 +97,7 @@ class Trainer:
         steps = self.config.grad_accum_steps
         for index, batch in enumerate(loader, start=1):
             batch = augment(self.to_device(batch), self.config.zoom)
-            loss, _ = self.compute_loss(batch["image"], batch["label"])
+            loss, _ = self.compute_loss(batch["image"], batch["label"], batch["ids"])
             self.scaler.scale(loss / steps).backward()
             if index % steps == 0 or index == len(loader):
                 norms.append(self.update_weights())
@@ -151,17 +157,20 @@ class Trainer:
             # Each epoch has its own random order and rotations, also when training was interrupted.
             torch.manual_seed(self.config.seed + self.epoch)
             training = self.train_epoch(train_loader)
-            dev_loss, predictions = self.validate(dev_loader)
-            scores = score_dev(predictions)
+            scored = self.epoch + 1 >= self.config.score_from
+            if scored:
+                dev_loss, predictions = self.validate(dev_loader)
+                scores = {"dev_loss": dev_loss, **score_dev(predictions)}
+            else:
+                scores = {}
             self.epoch += 1
-            improved = scores["dev_F1"] > self.best_score
+            improved = scored and scores["dev_F1"] > self.best_score
             if improved:
                 self.best_score, self.best_epoch = scores["dev_F1"], self.epoch
                 self.save(run_dir / "best.pt")
             row = {
                 "epoch": self.epoch,
                 **training,
-                "dev_loss": round(dev_loss, 4),
                 **{name: round(value, 4) for name, value in scores.items()},
                 "best": improved,
                 "seconds": round(time.time() - start, 1),

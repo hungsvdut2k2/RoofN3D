@@ -1,0 +1,126 @@
+"""Train short runs that differ in one thing, and score them all the same way, on the dev region only.
+
+    scripts/colab.sh job ideas scripts/compare_ideas.py --out ../runs/ideas control-42 control-7 cldice-42
+
+A run's name is <what>-<seed>: control, random (random start instead of ImageNet weights) or an idea from
+training/ideas.py. Runs train one after another (--at-once 2 if the GPU has room for two) and are scored
+while the next one trains. The settings and the rule for judging are in docs/experiments/exp02-ideas.md.
+Runs that are already in metrics.json are skipped.
+"""
+
+import argparse
+import json
+import multiprocessing
+import os
+import subprocess
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from roof3d.data.tiles import DEV_REGION
+from roof3d.evaluate import load_model, predict_region
+from roof3d.training.ideas import OUTPUTS, edge_evidence
+from roof3d.zoom import class_probabilities
+from tune_decoding import OWN, SOFT, TASKS, score, summarise
+
+COMMON = "--quarter --zoom 2 --height-detail --epochs 16 --lr-drop-after 12 --score-from 16".split()
+
+
+def options(name: str, quick: bool) -> list[str]:
+    what, seed = name.rsplit("-", 1)
+    special = {"control": ["--pretrained"], "random": []}
+    changed = ["--epochs", "1"] if quick else []
+    return [*COMMON, *changed, "--seed", seed, *special.get(what, ["--pretrained", "--idea", what])]
+
+
+def train(name: str, out: Path, data_dir: Path, quick: bool) -> None:
+    """In its own process. Its output goes to <out>/<name>.log; every epoch is also shown here."""
+    command = [sys.executable, "-u", "-m", "roof3d.train", "--data-dir", str(data_dir)]
+    command += ["--run-dir", str(out / name), *options(name, quick)]
+    with (out / f"{name}.log").open("w") as log:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for line in process.stdout:
+            log.write(line)
+            log.flush()
+            if line.startswith("{'epoch'") or "Error" in line:
+                print(name, line[:150].rstrip(), flush=True)
+        if process.wait():
+            raise RuntimeError(f"{name} failed; see {name}.log")
+
+
+def predict(run: Path, data_dir: Path) -> tuple[Path, str]:
+    """Class probabilities of the dev region from the last epoch, plus the edge maps of the extra outputs."""
+    checkpoint, model = load_model(run / "last.pt")
+    config = checkpoint["config"]
+    zoom, idea = config["zoom"], config["idea"]
+
+    def finish(output: torch.Tensor) -> torch.Tensor:
+        parts = [class_probabilities(output)]
+        if OUTPUTS[idea]:
+            parts.append(edge_evidence(idea, output[:, parts[0].shape[1] :], zoom))
+        return torch.cat(parts, 1)
+
+    file = run / "dev.npy"
+    np.save(file, predict_region(model, data_dir / "train", DEV_REGION, zoom, finish=finish).astype(np.float16))
+    return file, idea
+
+
+def judge(run: Path, data_dir: Path, pool: ProcessPoolExecutor) -> dict:
+    """The shared way of splitting roofs for every run; the idea's own way too, if it has one."""
+    file, idea = predict(run, data_dir)
+    truth = data_dir / "train" / "region_truth.json"
+    result = {}
+    for way, settings in {"shared": SOFT, **({"own": OWN} if OUTPUTS[idea] else {})}.items():
+        jobs = {(task, s): pool.submit(score, file, truth, task, s) for task in TASKS for s in settings}
+        best = {task: summarise({s: jobs[task, s].result() for s in settings}) for task in TASKS}
+        result[way] = {key: sum(best[task][key] for task in TASKS) / 2 for key in ("honest_F1", "F1")} | best
+    return result
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument("names", nargs="+")
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--data-dir", type=Path, default=Path("../data/ROOF3D"))
+    parser.add_argument("--at-once", type=int, default=1)
+    parser.add_argument("--quick", action="store_true", help="one epoch per run, only to check that everything works")
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    report_file = args.out / "metrics.json"
+    report = json.loads(report_file.read_text()) if report_file.exists() else {}
+
+    # "spawn" starts clean processes; copying one that already uses the GPU can hang.
+    workers = max(1, os.cpu_count() - 1)
+    with ProcessPoolExecutor(workers, multiprocessing.get_context("spawn")) as pool:
+
+        def finish(name: str, minutes: float) -> None:
+            report[name] = {"minutes": minutes, **judge(args.out / name, args.data_dir, pool)}
+            report_file.write_text(json.dumps(report, indent=2))
+            short = {way: report[name][way]["honest_F1"] for way in ("shared", "own") if way in report[name]}
+            print("RESULT", name, json.dumps(short), flush=True)
+
+        with ThreadPoolExecutor(args.at_once) as trainings, ThreadPoolExecutor(1) as scorings:
+
+            def one(name: str):
+                start = time.time()
+                train(name, args.out, args.data_dir, args.quick)
+                return scorings.submit(finish, name, round((time.time() - start) / 60, 1))
+
+            jobs = {name: trainings.submit(one, name) for name in args.names if name not in report}
+            failed = []
+            for name, job in jobs.items():  # one failed run must not stop the others
+                try:
+                    job.result().result()
+                except Exception as error:
+                    failed.append(name)
+                    print("FAILED", name, repr(error), flush=True)
+    if failed:
+        raise SystemExit(f"failed: {', '.join(failed)}")
+
+
+if __name__ == "__main__":
+    main()

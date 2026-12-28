@@ -8,6 +8,18 @@ import tifffile
 import torch
 from torch.utils.data import Dataset
 
+from roof3d.data.tiles import DEV_REGION, TRAIN_REGIONS
+
+
+
+def quarter_patches() -> list[int]:
+    """A fixed quarter of the training patches: every second row and column of each region.
+
+    Neighbouring patches overlap by half, so these ones show almost every roof once and none twice.
+    """
+    regions = [region for region in TRAIN_REGIONS if region != DEV_REGION]
+    return [r.start + row * r.cols + col for r in regions for row in range(0, r.rows, 2) for col in range(0, r.cols, 2)]
+
 
 def normalize_rgb(rgb: np.ndarray) -> np.ndarray:
     """(H, W, 3) values 0..255 -> (3, H, W) values -1..1."""

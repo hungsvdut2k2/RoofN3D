@@ -30,10 +30,11 @@ def rotate(
         moved = F.grid_sample(ids.float().unsqueeze(1), grid, mode="nearest", align_corners=False)
         return moved.squeeze(1).round().long()
 
-    labels = make_labels(nearest(batch["section"]), nearest(batch["plane"]), zoom * LINE_RADIUS)
+    section, plane = nearest(batch["section"]), nearest(batch["plane"])
+    labels = make_labels(section, plane, zoom * LINE_RADIUS)
     labels[(grid.abs() > 1).any(-1)] = IGNORE  # corners that fell outside the patch
     turned = F.grid_sample(image, grid, mode="bilinear", padding_mode="border", align_corners=False)
-    return {"image": turned, "label": labels}
+    return {"image": turned, "label": labels, "ids": torch.stack([plane, section], 1)}
 
 
 def jitter_colour(image: torch.Tensor, strength: float = 0.2) -> torch.Tensor:

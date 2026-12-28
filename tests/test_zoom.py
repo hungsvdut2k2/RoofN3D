@@ -147,7 +147,7 @@ def test_training_and_validation_use_the_zoom(tmp_path):
     trainer = zoomed_trainer(tmp_path, epochs=1)
     batch, seen = random_batch(), []
     compute = trainer.compute_loss
-    trainer.compute_loss = lambda image, label: seen.append((image, label)) or compute(image, label)
+    trainer.compute_loss = lambda image, label, ids=None: seen.append((image, label)) or compute(image, label, ids)
     trainer.train_epoch([batch])
     image, _ = seen.pop()
     assert image.shape == (2, 4, 64, 64)

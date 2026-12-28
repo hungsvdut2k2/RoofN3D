@@ -22,7 +22,9 @@ the thin line between them was missed. Which of three ideas deserves a full trai
   scored on the other half. It is the mean for roof planes and building sections.
 - `distance` and `embedding` can also split roofs in their own way (`own`). That is reported, but the
   decision uses the score that is the same for all (`shared`).
-- The weight of each extra loss is set from its size on the first batches, not from scores.
+- The weight of each extra loss is set from its size, not from scores: `scripts/overfit.py --idea <name>`, 80 steps on
+  8 crops, with first guesses .5, 2 and .1. They added 4 to 12 %, 11 to 17 % and 7 to 11 % to the main loss. The weights
+  are now 1, 3 and .2, so that each idea adds roughly 10 to 30 %.
 
 | Runs | Purpose |
 |---|---|

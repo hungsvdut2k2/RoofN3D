@@ -89,6 +89,7 @@ class HeightDetail(nn.Module):
 class RoofUnet(nn.Module):
     """(B, 5, H, W) image -> (B, 4, H, W) class scores. H and W must be multiples of 32.
 
+    `extra` more channels follow the class scores, for the ideas in training/ideas.py.
     Without height_detail the fifth channel (height in units of 10 m) is not used and may be missing.
     """
 
@@ -98,6 +99,7 @@ class RoofUnet(nn.Module):
         use_dsm: bool = True,
         pretrained: bool = False,
         height_detail: bool = False,
+        extra: int = 0,
     ):
         super().__init__()
         # The group's 2023 paper trains from scratch. ImageNet weights (learned from everyday photos) are
@@ -118,6 +120,8 @@ class RoofUnet(nn.Module):
         self.head = nn.Conv2d(16, len(CLASS_NAMES), 3, padding=1)
         # Last, so that the numbering of the older weights in a saved optimiser stays the same.
         self.detail = HeightDetail([16, *channels[1:4]]) if height_detail else None
+        # After everything else, so that the other weights start the same with and without it.
+        self.extra = nn.Conv2d(16, extra, 3, padding=1) if extra else None
 
     def forward(self, image: torch.Tensor) -> torch.Tensor:
         rgb = ((image[:, :3] + 1) / 2 - self.mean) / self.std  # changes nothing without pretrained weights
@@ -127,8 +131,12 @@ class RoofUnet(nn.Module):
         if self.attention is not None:
             features[-1] = self.attention(features[-1], image[:, 3:4])
         if self.detail is None:
-            return self.head(self.decoder(features))
+            return self.outputs(self.decoder(features))
         full, *smaller = self.detail(image[:, 4:5])
         for level, extra in enumerate(smaller, start=1):
             features[level] = features[level] + extra
-        return self.head(self.decoder(features) + full)
+        return self.outputs(self.decoder(features) + full)
+
+    def outputs(self, features: torch.Tensor) -> torch.Tensor:
+        scores = self.head(features)
+        return scores if self.extra is None else torch.cat([scores, self.extra(features)], 1)

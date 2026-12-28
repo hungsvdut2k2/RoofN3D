@@ -23,8 +23,9 @@ from roof3d.data.tiles import DEV_REGION, TEST_REGION, Region, stitch_mean
 from roof3d.eval.metrics import confusion, encode_instances, instance_metrics, iou_per_class
 from roof3d.eval.postprocess import instance_scores, split_instances
 from roof3d.models.unet import RoofUnet
+from roof3d.training.ideas import OUTPUTS
 from roof3d.training.trainer import pick_device
-from roof3d.zoom import predict
+from roof3d.zoom import class_probabilities, predict
 
 PAPER_RADIUS = 6  # how far the 2024 paper thickens separation lines, in pixels
 RADII = (0, 1, 2, 3, PAPER_RADIUS)
@@ -43,7 +44,7 @@ def turn_back(image: torch.Tensor, view: int) -> torch.Tensor:
 
 @torch.no_grad()
 def predict_region(
-    model: torch.nn.Module, split_dir: Path, region: Region, zoom: int = 1, views: int = 1
+    model: torch.nn.Module, split_dir: Path, region: Region, zoom: int = 1, views: int = 1, finish=class_probabilities
 ) -> np.ndarray:
     """Class probabilities (4, H, W) of a whole region in original pixels, averaged where patches overlap.
 
@@ -58,7 +59,7 @@ def predict_region(
         for view in range(views):
             turned = turn(image, view)
             with torch.autocast("cuda", enabled=device.type == "cuda" and views > 1):
-                total = total + turn_back(predict(lambda crop, _: model(crop), turned, zoom), view)
+                total = total + turn_back(predict(lambda crop, _: model(crop), turned, zoom, finish), view)
         patches[number] = (total / views)[0].cpu().numpy()
     return stitch_mean(region, patches)
 
@@ -117,7 +118,7 @@ def load_model(path: Path) -> tuple[dict, RoofUnet]:
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     config = checkpoint["config"]
     options = (config.get(name, False) for name in ("pretrained", "height_detail"))  # older runs lack them
-    model = RoofUnet(config["encoder"], config["use_dsm"], *options)
+    model = RoofUnet(config["encoder"], config["use_dsm"], *options, OUTPUTS[config.get("idea", "none")])
     model.load_state_dict(checkpoint["model"])
     return checkpoint, model.to(pick_device()).eval()
 
