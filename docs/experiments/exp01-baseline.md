@@ -1,0 +1,306 @@
+# Experiment 01: baseline
+
+**Status:** the run `baseline-f1` was stopped by hand after epoch 26 of 150 because the score no longer
+improved. Best: epoch 13, dev_F1 .1503. See [why it stopped improving](#why-baseline-f1-stopped-improving).
+The test tile has not been scored. `baseline-f1` replaced `baseline`, which was stopped after epoch 17
+because it chose its best epoch by the loss instead of by the scores we report.
+
+## What it reproduces
+
+The best published result we found on Roof3D: *PLANES4LOD2* (Schuegraf et al., ISPRS Journal 211, 2024),
+model "DepthAtt-EfficientUnetB3-Topo". No code was released, so this is our implementation from the
+paper, using open-source parts (`segmentation_models_pytorch`, `torchvision`, `scikit-image`,
+`pycocotools`). The authors' repository `dlrPHS/GPUB` only contains a README, maps and a viewer script.
+
+| Published result (AP / AR / F1) | Roof planes | Building sections |
+|---|---|---|
+| U-Net ResNet34, RGB only | .115 / .279 / .163 | .183 / .371 / .245 |
+| DepthAtt-EfficientUnetB3 | .138 / .303 / .190 | **.207 / .398 / .272** |
+| DepthAtt-EfficientUnetB3-Topo | **.149 / .312 / .202** | .197 / .361 / .255 |
+| Ours | not run yet | not run yet |
+
+**AP** (average precision) and **AR** (average recall) run from 0 to 1. AR asks "how many real roofs did
+we find?"; AP also punishes invented roofs. A roof counts as found when prediction and truth overlap
+enough (**IoU** = shared area / combined area, at ten thresholds from 0.50 to 0.95).
+
+## How it works
+
+1. **Input:** a patch of 512 x 512 pixels with 4 numbers per pixel: red, green, blue, and height. The
+   height image is called a DSM (digital surface model).
+2. **Network:** gives each pixel one of 4 classes: background, roof, line between two planes, line
+   between two building sections.
+3. **Instances:** the lines cut the roof area into pieces; each piece is one roof plane or section.
+4. **Score:** patches are joined to one large tile first, then the pieces are compared with the truth.
+
+### Scores after every epoch
+
+After each epoch the model is scored on the dev region: AP, AR and F1 for planes and for sections, and the
+pixel IoU of each class. One number has to decide which epoch is best: `dev_F1`, the average of the plane F1
+and the section F1. F1 is high only when both AP and AR are high. Training stops after 20 epochs without a
+better `dev_F1`. The lines are thickened by 6 pixels here, as in the paper, for every epoch. IoU is recorded
+but does not decide: a model can colour the roof pixels well and still fail to separate the roofs.
+
+Reading order for the code: `data/tiles.py`, `data/labels.py`, `models/unet.py`,
+`eval/postprocess.py`, `training/trainer.py`, `evaluate.py` (all in `src/roof3d`).
+
+## Run it
+
+On this computer (only the first command is needed once):
+
+```bash
+uv sync
+uv run python -m roof3d.data.prepare
+uv run pytest
+```
+
+On a Colab GPU:
+
+```bash
+scripts/colab.sh start L4
+scripts/colab.sh train baseline-f1
+scripts/colab.sh stop
+```
+
+`stop` matters: a rented machine uses units until it is stopped. While training runs, the results so far
+are copied to `runs/baseline-f1` every hour; the Mac must stay awake for this. If the Colab machine
+disappears, `start` a new one and give the same `train` command: it continues from the last copy.
+To keep hourly copies in Google Drive as well (folder `roof3d/runs/<name>`), run
+`colab drivemount -s roof3d` between `start` and `train`, once per machine, and approve it in the browser.
+A new machine with Drive connected continues from the newest copy. The Mac should still stay connected:
+Colab only lists training without a connection for its Pro+ plan.
+The job scores the model on the dev region only. The test tile is for the final score, once, on this
+computer: `uv run python -m roof3d.evaluate --run-dir runs/baseline-f1 --test`.
+RGB-only comparison: `scripts/colab.sh train rgb --no-use-dsm --no-topo-loss`.
+
+### Trial run `timing-2` (27 December 2026)
+
+| Epoch | Training loss | Dev loss | Seconds |
+|---|---|---|---|
+| 1 | 2.231 | 2.828 | 516 |
+| 2 | 1.998 | 2.346 | 462 |
+
+Test AP after 2 epochs: planes .008, sections .003. This only shows that every step works; it is not a
+result to compare with the paper. At this speed 150 epochs take 19 to 22 hours, about 25 to 28 units.
+
+**Open problem:** an earlier run with the same settings stopped in epoch 1 because the dev loss became NaN
+(not a number). It did not happen again in a diagnostic run or in `timing-2`, and the cause is unknown.
+If it returns, the trainer saves the weights and images that caused it in `failed.pt` on the Colab
+machine: copy that file before stopping the machine.
+
+### Pilot run `baseline`, epochs 1 to 15 (27 December 2026)
+
+Scores of the best checkpoint (epoch 14) on the dev region, not the test tile, so they cannot be compared
+directly with the paper:
+
+| Dev region | AP | AR | F1 | Pieces predicted / real |
+|---|---|---|---|---|
+| Roof planes (lines thickened by 3) | .104 | .177 | .131 | 2768 / 3669 |
+| Building sections (lines thickened by 6) | .127 | .194 | .154 | 1477 / 2612 |
+
+An epoch took about 7 minutes. Setting up the machine took 46 minutes, 36 of them for the dataset download.
+The pilot used 3.5 units.
+
+### Why `baseline-f1` stopped improving
+
+Checked on 28 December 2026 with the saved models of epochs 13 and 26 and the dev region only.
+
+**The score is flat and noisy, not steadily falling.** Mean dev_F1 is .135 over epochs 9-13 and .137 over
+epochs 14-26 (range .128 to .150). Epoch 13 is a high point, so comparing with it alone looks like a decline.
+
+| Question | Result |
+|---|---|
+| Is the line thickness of 6 the cause? | No. Epoch 26 scores below epoch 13 at every thickness tried (0, 1, 2, 3, 6) |
+| Is it overfitting? | Not the main cause. From epoch 13 to 26, fewer true lines are found in the real *training* regions too (region 9: .56 to .49), as on dev (.65 to .57). 24 patches per region, 2 pixels tolerance |
+| What did change? | The model draws fewer section lines: 2.1 % of dev pixels at epoch 13, 1.5 % at epoch 26, true 3.0 %. Neighbouring sections then merge |
+| Did it forget the lines? | Mostly no. Multiplying the line probabilities by 5 lifts epoch 26 from .136 to .152; epoch 13 reaches .155 at best (x2). Both then score about the same |
+| Are the network's running averages wrong? | No sign of it on 25 training patches: line recall .378 and .359 at epoch 13, .371 and .354 at epoch 26 (running averages, batch statistics) |
+| Does one loss term push lines away? | Not shown. Cross-entropy asks for more lines, dice and topology for fewer, at both epochs |
+
+**Main finding:** the network has not learned the lines in real images well, not even in images it trained on.
+The synthetic region 3 is nearly solved (recall .95), so the average training loss still falls.
+
+**Not known yet:** why. Candidates: the encoder starts from random weights, or the public labels are too
+imprecise for lines 2 pixels wide. The multipliers were tried on dev, so those scores are slightly too good.
+
+### Next test: `pretrained-b3` (13 epochs, started 28 December 2026)
+
+Question: does the model learn real images poorly because its encoder starts from random weights? Only the
+start changes: the encoder gets ImageNet weights and the colour scaling that belongs to them
+(`--pretrained`). This is our own variant, not the paper's.
+
+Decided beforehand: compare the mean dev_F1 of epochs 9-13 with the .135 of `baseline-f1`. Clearly above
+.150 means pretraining helps; about the same points to the labels. It is one run each, so a small
+difference could be chance.
+
+Result: mean dev_F1 of epochs 9-13 is .174 (best .182 at epoch 9), so pretraining helps.
+
+### Next test: `pretrained-b3-lrdrop` (epochs 14-17, started 28 December 2026)
+
+Question: do the scores level off because the learning rate stays too high? It continues
+`pretrained-b3` after epoch 13 with a 10 times smaller learning rate (`--lr-drop-after 13`).
+
+Decided beforehand: compare the mean dev_F1 of epochs 14-17 with the .174 of epochs 9-13. Clearly higher,
+with smaller jumps, means the learning rate should drop in longer runs too; about the same points to the
+labels or the model. There is no run that continues without the drop, so a small gain could also come
+from the extra epochs.
+
+Result (on an L4, which computes in bfloat16; epochs 1-13 used float16 on a T4):
+
+| | Epochs 9-13 | Epochs 14-17 |
+|---|---|---|
+| Mean dev_F1 | .174 | .183 |
+| Lowest to highest | .161 to .182 | .182 to .184 |
+
+- The jumps are almost gone, so the high learning rate caused them. Longer runs should lower it.
+- The gain is small (.009; .002 over the best earlier epoch), and there is no upward trend within the four
+  epochs. So the learning rate does not explain most of the distance to the paper's .229 (other images).
+- Final dev F1 with lines thickened by the paper's 6 pixels: planes .167, sections .198 (mean .182).
+  With 3 pixels: .191 and .200 (mean .196), without new training. The 3 was chosen on these same
+  images, so .196 is slightly too good.
+- One epoch took 289 s on the L4 and 425 s on the T4: 1.5 times faster, for about 1.4 times the units.
+
+### What the model gets wrong (28 December 2026)
+
+Best model (`pretrained-b3-lrdrop`, epoch 17), dev region only, lines thickened by 3 pixels.
+
+![Photo, true sections (yellow), predicted sections (cyan), true sections on the height map](exp01-dev-mistakes.png)
+
+What happened to each true roof:
+
+| | Planes (3669) | Sections (2612) |
+|---|---|---|
+| Found (IoU at least .5) | 39 % | 37 % |
+| Merged with a neighbour | 46 % | 45 % |
+| Seen as ground | 11 % | 15 % |
+| Poor outline, or split | 4 % | 3 % |
+
+F1 when one part of the prediction is replaced by the truth:
+
+| | Planes | Sections |
+|---|---|---|
+| As predicted | .191 | .200 |
+| True roof area, predicted lines | .199 | .207 |
+| Predicted roof area, true lines | .467 | .431 |
+
+- **The missing lines cost by far the most.** Predicted section lines are about 82 % correct, but only 56 % of the true ones
+  are found (24 patches, 2 pixels tolerance).
+- **Small roofs are the hard ones.** Planes under 15 m2 (21 % of all) are found in at most 3 % of cases,
+  those above 40 m2 in 60 %. Section borders with a height step above 1 m are drawn in 78 % of cases when the
+  smaller roof is above 40 m2, in 27 % when it is below 15 m2. A bigger step does not help.
+- **It is not overfitting.** Real training regions score about the same as dev.
+- **About 20 % of section borders show no clear height or colour difference** (our own limits: 0.5 m step,
+  0.25 m bend, 20 of 255 in colour). The model draws 27 % of them.
+- **The labels are not shifted** by more than about 1 to 2 pixels. Some are missing: training patch 2500
+  shows many garden houses without labels. How often this happens is not known; 213 of the 525 patches of
+  region 11 have no label at all, which can also be correct (no buildings).
+- Doubling the line probabilities gives mean F1 .203 instead of .196, chosen on dev, so slightly too good.
+
+### Next test: `pretrained-b3-zoom2` (epochs 14-21, started 28 December 2026 on a T4)
+
+Question: are thin lines and small roofs missed because they cover too few pixels? With `--zoom 2` the
+network sees everything twice as large. It still gets 512 x 512 inputs, so each one shows half as far around.
+
+Checks on the Mac before renting a GPU:
+
+| Check | Result |
+|---|---|
+| Can it memorise 8 crops at 2x? | Yes: every class at least .988 IoU after 300 steps |
+| `pretrained-b3` (epoch 13) used at 2x without more training | dev_F1 .012 instead of .176: it does not recognise lines at this scale |
+| Training time and memory per step | the same as at 1x |
+| Dev scoring | about 8 times slower, because each patch needs 9 crops |
+| Rehearsal: branch, 5 training steps, scoring | works from start to end |
+
+It starts from epoch 13 of `pretrained-b3`, like `pretrained-b3-lrdrop`. Because the lines must be learned again
+at the new scale, it first trains 4 epochs with the high learning rate and then 4 with the 10 times smaller one:
+
+```bash
+uv run python scripts/branch_run.py runs/pretrained-b3 runs/pretrained-b3-zoom2
+scripts/colab.sh start T4   # an L4 was not available
+scripts/colab.sh train pretrained-b3-zoom2 --pretrained --zoom 2 --epochs 21 --lr-drop-after 17
+scripts/colab.sh stop
+```
+
+Decided beforehand: compare the mean dev_F1 of epochs 18-21 with the .183 of `pretrained-b3-lrdrop`.
+
+- **.200 or more:** zoom helps; use it for the final model.
+- **.183 or less, and not rising:** zoom does not help; keep 1x.
+- **Anything else is unclear.** Then look at the final F1 with lines thickened by 3 pixels, because 6 pixels
+  swallow small roofs: .213 or more (1x: .196) makes a longer run worth it.
+
+The limits are our choice: we never repeated a run, so the difference that chance alone makes is unknown. The zoom
+run also gets 4 more epochs. At 1x the scores were already level from epoch 9, so that should matter little.
+
+Expected cost (estimate): about 1.8 hours and 2.4 units on a T4, of which 46 minutes are setup.
+
+### Final test score (after the zoom test, once)
+
+Choose the model and the line thickness on the dev region, then score the test tile a single time:
+
+```bash
+uv run python -m roof3d.evaluate --run-dir runs/<chosen run> --test
+```
+
+This will run on Colab, like all model work from now on. `scripts/colab.sh` cannot do it yet: its `train` command
+scores only the dev region. A new machine needs about 1.5 units (estimate), nearly all for setup.
+
+## Choices the papers leave open
+
+| Not stated in the 2024 paper | We use | Why |
+|---|---|---|
+| Learning rate, epochs | 0.001 x 0.99 per epoch, 150 | the group's 2023 paper |
+| Pretrained weights | none | the 2023 paper |
+| Batch size | 8 | our choice |
+| Gradient clipping | norm at most 10 | our safeguard; only unusually large gradients should be affected |
+| Early stopping | after 20 epochs without a better `dev_F1` | our safeguard, saves Colab units |
+| Width of the training lines | 2 pixels (radius 1) | best in the test below |
+| How predictions are ranked for AP | mean "not background" probability | our choice |
+
+Known differences: we skip the paper's final outline simplification (0.5 m), and the exact layer sizes
+of the height branch are partly guessed. The images given to the topology loss are not normalised the
+way VGG19 was trained; the paper does not say what it does.
+
+## What limits the score
+
+We gave the post-processing *perfect* class maps from the test tile, to see the best possible AP:
+
+| Lines thickened by | Sections AP | Planes AP |
+|---|---|---|
+| 0 pixels | .894 | .869 |
+| 1 | .886 | .796 |
+| 3 | .844 | .661 |
+| 6 (the paper) | .740 | .406 |
+
+Thick lines close gaps but swallow small planes. `evaluate.py` therefore chooses the thickness on a
+separate **dev region** (training patches 1319-1399, never trained on) and also reports the paper's 6.
+Because the thickness is chosen there, the dev AP itself is slightly too good.
+
+## Limits when comparing with the paper
+
+- **We count fewer roofs than the 2023 paper (its Table 2) everywhere, not only in the test tile:**
+
+  | Our count / the paper's | Sections | Planes | Area in km2 |
+  |---|---|---|---|
+  | Test tile | 803 / 932 (86 %) | 1714 / 1949 (88 %) | 0.31 / 0.3 |
+  | Public training regions (4-11) | 42947 / 49604 (87 %) | 61575 / 70859 (87 %) | 17.3 / 17.3 |
+  | Synthetic (3) | 2350 / 2944 (80 %) | 21917 / 32649 (67 %) | 3.6 / 3.6 |
+  | Manual training regions (0-2) | 870 / 1074 (81 %) | 2815 / 3609 (78 %) | 1.0 / 1.5 |
+
+  Which regions belong to which group is our guess, from the areas. The area of the test tile fits, so a missing
+  part of the tile is unlikely. Joining the patches is not the cause either: with the overlap limit anywhere
+  from .1 to .9 we get 1708 to 1740 planes. Most likely the paper counted differently, for example
+  the original polygons before they became pixels. That is not confirmed; only the authors can say.
+- If the paper also *scored* against its larger number, our recall would be up to 12 % (planes) or 14 % (sections)
+  too high in comparison: a plane AR of .30 would be about .26. Mention this next to the final score.
+- The dev region also selects the checkpoint. The test tile is only used for the final score.
+- We did not check whether training regions overlap each other or the test tile on the map.
+
+## Experiment tracking
+
+Every run started with `scripts/colab.sh train <name>` is also sent to Weights & Biases (W&B), a website
+that shows all runs in one table and draws their loss curves over each other. It stores the settings, the
+losses and dev scores of every epoch, the final scores and the prediction picture; not the dataset or the model files.
+
+- Sign in once per computer: `uv run wandb login --relogin`
+- Upload an existing run: `uv run python -m roof3d.track runs/<name>`
+- The upload runs on this computer, so the W&B key is never copied to Colab, and a W&B problem cannot
+  stop the training. Its messages are in `runs/<name>/track.log`.

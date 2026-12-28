@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Roof3D data and training outputs
+/data/
+/runs/
+/roof3d_newest.zip
+.DS_Store
