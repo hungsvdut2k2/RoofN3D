@@ -254,8 +254,8 @@ listed here, also the failed ones, and why each rule was written before its resu
 | 1 | `decoding`: average 8 views and both models; split roofs where a line is only faintly predicted (`scripts/tune_decoding.py`) | missed lines cost the most, and a line often has some probability without winning | keep a part only if the F1 on roofs that did not choose the settings ("honest") rises by .005 or more | **splitting at faint lines: kept.** Views and averaging: dropped. Details below |
 | 2 | `zoom2-height`: 14 more epochs at 2x with the full-size height branch (`HeightDetail`) | the network sees heights only on a 32 times smaller grid, too coarse for a ridge | keep the branch if its final F1 beats try 3 by .005 or more | **kept**: .253 against .243 (honest .236 against .228) |
 | 3 | `zoom2-longer`: the same 14 epochs without the branch | shows whether the branch or the longer training helped | keep if better than `pretrained-b3-zoom2` | **better**: .243 against .232 (honest .228 against .220), so longer training helps by itself |
-| 4 | `zoom2-height-seed7`: try 2 again with seed 7 (another order of the training images; the same start at epoch 21) | shows how much a score changes by chance | none, it only measures. If it differs from try 2 by more than .010, the gain of the branch is not certain | running |
-| 5 | `zoom2-height-55`: 20 more epochs after try 2, learning rate back up, then 10 times smaller again after epoch 49 | 14 more epochs helped in both tries | keep if the honest F1 is .005 or more above try 2; if not, stop training | running |
+| 4 | `zoom2-height-seed7`: try 2 again with seed 7 (another order of the training images; the same start at epoch 21) | shows how much a score changes by chance | none, it only measures. If it differs from try 2 by more than .010, the gain of the branch is not certain | stopped after epoch 28 of 35 to do the final scoring earlier; it was not scored, so **the chance variation is not measured** |
+| 5 | `zoom2-height-55`: 20 more epochs after try 2, learning rate back up, then 10 times smaller again after epoch 49 | 14 more epochs helped in both tries | keep if the honest F1 is .005 or more above try 2; if not, stop training | not started, for the same reason |
 
 Tries 2 and 3 are scored with the splitting of try 1; the search now also covers thresholds down to .03, because
 .1 was the lowest one tried and often the best.
@@ -299,6 +299,18 @@ Choose the model and the line thickness on the dev region, then score the test t
 It runs on Colab, like all model work, with `scripts/final_score.py`. The same command first scores the dev region
 and must repeat the known dev scores; only then does it score the test tile. The model, the views, the line threshold and the thickness are written down
 here first; the result does not change them.
+
+**Fixed settings, written before the test tile was scored.** All were chosen on the dev region:
+
+| | Model | Views | Planes: line threshold, radius | Sections: line threshold, radius | Dev F1: planes / sections / mean |
+|---|---|---|---|---|---|
+| Final model | `zoom2-height`, epoch 34 | 8 | .1, 0 px | .07, 1 px | .248 / .270 / .259 |
+| First baseline, for comparison | `baseline-f1` | 1 | most likely class, 6 px (the paper) | most likely class, 6 px | - |
+
+8 views follow from the rule above: honest .242 against .236 for 1 view. The dev F1 is flattered, because model and settings
+were chosen on the same images.
+
+An earlier 2-epoch trial of the program (`timing-2`) was also scored on the test tile (AP .008 / .003). Nothing was chosen from it.
 
 ## Choices the papers leave open
 
