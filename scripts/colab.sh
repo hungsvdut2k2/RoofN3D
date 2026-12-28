@@ -135,7 +135,8 @@ rm -f /content/piece-*  # left over from an upload that broke off
     save_every_hour >>"runs/$name/save.log" 2>&1 &
     saver=$!
     # --timeout 0: do not give up during long silent steps such as the dataset download
-    remote --timeout 0 --env "RUN_NAME=$name" --env "TRAIN_ARGS=$*" --env "KEEP_MINUTES=${KEEP_MINUTES:-45}" -f scripts/colab_job.py </dev/null 2>&1 |
+    # JOB= : the machine still remembers an earlier job and would run that one instead of the training
+    remote --timeout 0 --env "RUN_NAME=$name" --env "JOB=" --env "TRAIN_ARGS=$*" --env "KEEP_MINUTES=${KEEP_MINUTES:-45}" -f scripts/colab_job.py </dev/null 2>&1 |
         tee -a "runs/$name/job.log"
     stop_saving # two copies at the same time would write the same files
     scripts/colab.sh save "$name"
