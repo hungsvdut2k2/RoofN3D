@@ -255,7 +255,7 @@ listed here, also the failed ones, and why each rule was written before its resu
 | 1 | `decoding`: average 8 views and both models; split roofs where a line is only faintly predicted (`scripts/tune_decoding.py`) | missed lines cost the most, and a line often has some probability without winning | keep a part only if the F1 on roofs that did not choose the settings ("honest") rises by .005 or more | **splitting at faint lines: kept.** Views and averaging: dropped. Details below |
 | 2 | `zoom2-height`: 14 more epochs at 2x with the full-size height branch (`HeightDetail`) | the network sees heights only on a 32 times smaller grid, too coarse for a ridge | keep the branch if its final F1 beats try 3 by .005 or more | **kept**: .253 against .243 (honest .236 against .228) |
 | 3 | `zoom2-longer`: the same 14 epochs without the branch | shows whether the branch or the longer training helped | keep if better than `pretrained-b3-zoom2` | **better**: .243 against .232 (honest .228 against .220), so longer training helps by itself |
-| 4 | `zoom2-height-seed7`: try 2 again with seed 7 (another order of the training images; the same start at epoch 21) | shows how much a score changes by chance | none, it only measures. If it differs from try 2 by more than .010, the gain of the branch is not certain | stopped after epoch 28 of 35 to do the final scoring earlier; it was not scored, so **the chance variation is not measured** |
+| 4 | `zoom2-height-seed7`: try 2 again with seed 7 (another order of the training images; the same start at epoch 21) | shows how much a score changes by chance | none, it only measures. If it differs from try 2 by more than .010, the gain of the branch is not certain | stopped after epoch 28 of 35 to do the final scoring earlier; it was not scored, so the chance variation is only partly known (see "What each change brought") |
 | 5 | `zoom2-height-55`: 20 more epochs after try 2, learning rate back up, then 10 times smaller again after epoch 49 | 14 more epochs helped in both tries | keep if the honest F1 is .005 or more above try 2; if not, stop training | not started, for the same reason |
 
 Tries 2 and 3 are scored with the splitting of try 1; the search now also covers thresholds down to .03, because
@@ -317,6 +317,7 @@ An earlier 2-epoch trial of the program (`timing-2`) was also scored on the test
 
 | Test tile, F1 | Planes | Sections | Mean |
 |---|---|---|---|
+| Paper, best score for each task (two different models) | .202 | .272 | .237 |
 | Paper, DepthAtt-EfficientUnetB3-Topo | .202 | .255 | .229 |
 | Our first baseline | .163 | .237 | .200 |
 | **Our final model** | **.297** | **.405** | **.351** |
@@ -325,18 +326,91 @@ What to keep in mind:
 
 - We count 803 sections and 1714 planes, the paper 932 and 1949. If all the missing roofs were real misses, and AP and AR both
   fell in proportion, we would get about .261 / .349, mean .305. That is a rough estimate, still above the paper.
-- It is one training run. The repeat with another seed was stopped early, so the chance variation is not known.
-- We did not check on the map whether training regions overlap the test tile. One sign against a large effect: the gain over our
-  baseline is about the same on the dev region (.150 to .259, 1.72 times) and on the test tile (.200 to .351, 1.75 times). But an
-  overlap of training regions with the dev region is not checked either.
+- It is one training run. The repeat with another seed was stopped early, so the chance variation is only partly known
+  (see "What each change brought").
+- No overlap between the test tile and the training regions was found, and the scoring follows the papers where they describe it.
+  See the two checks below.
 - The test tile is now used. Later models need to be compared on the dev region, or on new images.
+
+### Check 1: does the test tile overlap the training regions?
+
+**None found.** The 2024 paper also says that the testing region does not geographically overlap with the training data.
+The files contain no map positions, so `scripts/find_overlap.py` compares the images: it cuts the test tile and the dev region
+into squares of 77 m, slides each over all training regions and measures how well the edges in brightness and height agree
+(1 = identical).
+
+| Searched | In | Squares | Median of the best agreement | Highest | Most squares agreeing on one shift |
+|---|---|---|---|---|---|
+| Copy of a training piece with other contrast and noise (control) | training | 24 | .88 | - | 24 |
+| The same with 4 % other size (control) | training | 24 | .84 | - | - |
+| **Test tile** | training | 175 | .33 | .58 | 2 |
+| Test tile | dev | 175 | .24 | .43 | 3 |
+| Dev region | training | 100 | .31 | .70 | 1 |
+
+Turned by quarter turns, mirrored, or resized (0.5 to 2 times), only single squares reach .6 (highest .66), never two with the same
+shift. The three best matches of the test tile and of dev, looked at by eye, show different places.
+Not covered: overlaps narrower than about 115 m, other angles, and a real second photo of the same place from another date (the
+controls are changed copies). Overlap among the training regions was not checked; it does not affect the test score.
+
+### Check 2: is our scoring the same as the paper's?
+
+Read from our code and the papers, without scoring again. "2023" is the dataset paper by the same group; the 2024 paper says it uses
+the same tiling scheme for all its tests.
+
+| | Papers | Ours |
+|---|---|---|
+| Overlap thresholds | .50 to .95 in steps of .05 (2023) | same |
+| F1 | 2 x AP x AR / (AP + AR), from the averaged AP and AR (both) | same; the formula also reproduces the published F1 values |
+| What is scored | the whole tile, predictions averaged where patches overlap (2023) | same |
+| Number of predictions | all count, not only the best 100 (2023) | same |
+| Sections under 4 m2 | dropped (2024) | same |
+| Mean of planes and sections | not reported | our own summary number, for them and for us |
+| **Ranking of predictions for AP** | **not stated** | mean "not background" probability |
+| **Outlines** | predictions and truth as polygons, predictions simplified by 0.5 m (2024) | pixel masks, not simplified |
+| **Number of true roofs** | 1949 planes, 932 sections (2023) | 1714 and 803 |
+
+Could the last three favour us?
+
+- **Ranking:** only AP depends on it. Without any useful ranking, AP cannot fall below about precision x recall. Calculated from the
+  recorded AR and counts, our F1 would then still be at least about .216 / .281 (mean .249), above the paper's best .202 / .272.
+- **Missing roofs:** the most important one. If all of them were real misses, F1 would be about .261 / .349 (mean .305).
+  AR would be .324 / .417, only slightly above the paper's best .312 / .398.
+- **Both at their worst together:** about .190 / .242 (mean .216), below the paper. We think this is unlikely, but it is not excluded.
+- **Outlines:** not measured. 0.5 m is less than 2 pixels.
+
+So the lead over the paper is likely, not proven: only the authors' predictions or their scoring code could settle it. The gain over
+our own baseline (.200 to .351) uses one scoring for both, so none of this affects it.
+
+### What each change brought
+
+Dev region, mean of plane and section F1. Compare only within a row. "Honest" is explained under try 1.
+
+| Change | Paper | Before -> after | Scoring | Measured on its own? |
+|---|---|---|---|---|
+| Encoder starts from ImageNet weights | 2023: random start; 2024: not stated | .135 -> .174 | 6 px lines, mean of epochs 9-13 | yes, one run each |
+| Learning rate 10 times smaller at the end | not mentioned | .174 -> .183 | 6 px, mean of epochs 9-13 and 14-17 | no, mixed with 4 more epochs |
+| Image enlarged 2 times | 0.3 m pixels | .183 -> .193 | 6 px, mean of the last 4 epochs | no, mixed with 4 more epochs |
+| Faint lines count (`split_by_probability`) | most likely class, 6 px lines | .191 -> .220 on the 2x model, .188 -> .192 on the 1x model, .221 -> .236 on the final one | honest | yes, without training |
+| 14 more epochs at 2x | 2023: 150 epochs | .220 -> .228 | honest, faint lines | yes, one run |
+| Height branch at full size (`HeightDetail`) | heights only on a 32 times smaller grid | .228 -> .236 | honest, faint lines | yes, but see below |
+| 8 turned and mirrored views averaged | not mentioned | .236 -> .242 | honest, faint lines | yes, without training |
+| **All together** | | **.150 -> .259** (test: .200 -> .351) | each model with its own settings | mixes everything |
+
+- "Before" is always our version of the paper's model, not the authors' own. It scored .200 on the test tile, the paper .229.
+- **The gain of the height branch is not certain.** With the paper's 6 px lines, epochs 22-28 average .188 with it (seed 42),
+  .195 with it (seed 7) and .182 without. Both runs with it are higher, but the two seeds differ by as much as the branch seems to bring.
+- **Standard practice:** ImageNet weights, lower learning rate at the end, enlarging, longer training, averaging views.
+- **Our own design from known ideas:** watershed on predicted boundary probabilities is known, for example for
+  [field boundaries](https://arxiv.org/abs/1910.12023). Joining height at several scales is known too: the 2023 paper's Fuse-UResNet34
+  does it. A short search did not find our exact versions (a low line threshold with regrowth along the likeliest line; slopes and local
+  height in a branch that starts at zero). That is not enough to call them new.
 
 ## Choices the papers leave open
 
 | Not stated in the 2024 paper | We use | Why |
 |---|---|---|
 | Learning rate, epochs | 0.001 x 0.99 per epoch, 150 | the group's 2023 paper |
-| Pretrained weights | none | the 2023 paper |
+| Pretrained weights | none in `baseline-f1` | the 2023 paper |
 | Batch size | 8 | our choice |
 | Gradient clipping | norm at most 10 | our safeguard; only unusually large gradients should be affected |
 | Early stopping | after 20 epochs without a better `dev_F1` | our safeguard, saves Colab units |
@@ -380,7 +454,7 @@ Because the thickness is chosen there, the dev AP itself is slightly too good.
 - If the paper also *scored* against its larger number, our recall would be up to 12 % (planes) or 14 % (sections)
   too high in comparison: a plane AR of .30 would be about .26. Mention this next to the final score.
 - The dev region also selects the checkpoint. The test tile is only used for the final score.
-- We did not check whether training regions overlap each other or the test tile on the map.
+- We did not check whether the training regions overlap each other. For the test tile, see check 1.
 
 ## Experiment tracking
 
