@@ -250,15 +250,34 @@ listed here, also the failed ones, and why each rule was written before its resu
 
 | # | Try | Reason | Rule | Result |
 |---|---|---|---|---|
-| 1 | `decoding`: average 8 views and both models; split roofs where a line is only faintly predicted (`scripts/tune_decoding.py`) | missed lines cost the most, and a line often has some probability without winning | keep a part only if the F1 on roofs that did not choose the settings ("honest") rises by .005 or more | running |
+| 1 | `decoding`: average 8 views and both models; split roofs where a line is only faintly predicted (`scripts/tune_decoding.py`) | missed lines cost the most, and a line often has some probability without winning | keep a part only if the F1 on roofs that did not choose the settings ("honest") rises by .005 or more | **splitting at faint lines: kept.** Views and averaging: dropped. Details below |
 | 2 | `zoom2-height`: 14 more epochs at 2x with the full-size height branch (`HeightDetail`) | the network sees heights only on a 32 times smaller grid, too coarse for a ridge | keep the branch if its final F1 beats try 3 by .005 or more | planned |
 | 3 | `zoom2-longer`: the same 14 epochs without the branch | shows whether the branch or the longer training helped | keep if better than `pretrained-b3-zoom2` | planned |
+
+Tries 2 and 3 are scored with the splitting of try 1; the search now also covers thresholds down to .03, because
+.1 was the lowest one tried and often the best.
+
+Result of try 1 (mean of plane and section F1). "Best" uses the best of 20 settings per task on the whole dev region,
+so it is flattered. "Honest" chooses the settings on one half and scores the other half:
+
+| Model | 3 px lines, as before | Most likely class: best / honest | Faint lines count: best / honest |
+|---|---|---|---|
+| 2x, 1 view | .196 | .202 / .191 | **.232 / .220** |
+| 2x, 8 views | .203 | .208 / .195 | .235 / .220 |
+| 1x, 1 view | .196 | .198 / .188 | .205 / .192 |
+| 1x, 8 views | .195 | .198 / .188 | .216 / .207 |
+| Both models, 8 views | .198 | .206 / .196 | .233 / .216 |
+
+The network often sees a missing line, but gives it only 10 to 40 %, so "roof" wins. Counting such pixels as lines adds
+.029 (honest) to the 2x model and only .004 to the 1x model. So the zoom does help, but only together with this step.
+Compare honest scores only with each other: each is the mean of two half regions, which is a bit lower
+than the score of the whole region (.191 against .202 for the same method).
 
 After that the best run is repeated with another seed, to see how much the score changes by chance.
 
 ### Final test score (after the zoom test, once)
 
-Choose the model and the line thickness on the dev region, then score the test tile a single time:
+Choose the model and the line thickness on the dev region, then score the test tile a single time.
 
 It runs on Colab, like all model work. The model, the views, the line threshold and the thickness are written down
 here first; the result does not change them.

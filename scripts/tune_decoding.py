@@ -25,8 +25,8 @@ from roof3d.evaluate import WORKERS, load_model, predict_region
 
 TASKS = ("plane", "section")
 # (line threshold, line radius). Without a threshold: the papers' way, where the most likely class wins.
-PLAIN = [(None, radius) for radius in (1, 2, 3, 4, 6)]
-SOFT = [(threshold, radius) for threshold in (0.1, 0.15, 0.2, 0.3, 0.4) for radius in (0, 1, 2, 3)]
+PLAIN = [(None, radius) for radius in (3, 6)]
+SOFT = [(threshold, radius) for threshold in (0.03, 0.05, 0.07, 0.1, 0.15, 0.2) for radius in (0, 1, 2, 3)]
 PLACES = ("all", "left", "right")
 
 
