@@ -34,6 +34,11 @@ the thin line between them was missed. Which of three ideas deserves a full trai
 
 Command: `scripts/colab.sh job ideas scripts/compare_ideas.py --out ../runs/ideas <names>`
 
+**Two kinds of machine** (added at 07:00 on 29 December, before any run was scored): some runs go to Kaggle
+(`scripts/kaggle_run.py`), to finish sooner. Both have T4 GPUs, but the installed software can differ. So
+`control-42` runs on both. Its Kaggle copy, `control-42-kaggle`, counts as a fourth control in the rule below: if the
+machine changes the score, the spread grows and an idea has to gain more to pass.
+
 ## Rule for judging, fixed beforehand
 
 *Spread* = highest minus lowest control.
