@@ -5,6 +5,7 @@ The environment variables RUN_NAME and TRAIN_ARGS hold the run's name and option
 
 If Google Drive is connected (`colab drivemount -s roof3d`, before this job starts), the results are
 copied to the Drive folder roof3d/runs/<name> every hour, and a new machine continues from there.
+The dataset is kept in roof3d/data, so that a new machine need not download and prepare it again.
 """
 
 import hashlib
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import time
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -25,6 +27,8 @@ DATA = ROOT / "data" / "ROOF3D"
 DRIVE = ROOT / "drive" / "MyDrive"
 URL = "https://zenodo.org/api/records/8300629/files/roof3d_newest.zip/content"
 MD5 = "61e4d4091e319c0caab1574b4477559d"
+ARCHIVE = ROOT / "roof3d.zip"
+PAUSE = 30  # seconds before a broken download continues
 
 
 def show(text: str) -> None:
@@ -53,17 +57,91 @@ def setup() -> None:
     run(sys.executable, "-m", "pip", "install", "-q", "-e", ".")
 
     if not (DATA / "val" / "rgb").exists():
-        archive = ROOT / "roof3d.zip"
-        if not archive.exists():
-            run("curl", "-fsSL", "--retry", "3", "-o", f"{archive}.part", URL)
-            os.replace(f"{archive}.part", archive)
-        with archive.open("rb") as file:
-            if hashlib.file_digest(file, "md5").hexdigest() != MD5:
-                raise SystemExit("the downloaded dataset is damaged; delete it and start again")
-        with zipfile.ZipFile(archive) as file:
+        if not ARCHIVE.exists():
+            download()
+        with zipfile.ZipFile(ARCHIVE) as file:
             file.extractall(DATA.parent)
     if not (DATA / "train" / "region_truth.json").exists():  # the last file that prepare writes
-        run(sys.executable, "-m", "roof3d.data.prepare", "--data-dir", str(DATA))
+        if prepared_on_drive().exists():
+            with tarfile.open(prepared_on_drive()) as file:
+                file.extractall(DATA, filter="data")
+        else:
+            run(sys.executable, "-m", "roof3d.data.prepare", "--data-dir", str(DATA))
+    save_dataset_to_drive()
+
+
+def intact(archive: Path) -> bool:
+    with archive.open("rb") as file:
+        return hashlib.file_digest(file, "md5").hexdigest() == MD5
+
+
+def download() -> None:
+    """Get the dataset from Drive, or from Zenodo if Drive has no good copy (that took 36 to 100 minutes)."""
+    part = Path(f"{ARCHIVE}.part")
+    on_drive = dataset_folder() / ARCHIVE.name
+    if on_drive.exists():
+        show("taking the dataset from Drive\n")
+        try:
+            shutil.copyfile(on_drive, part)
+            if intact(part):
+                part.replace(ARCHIVE)
+                return
+            show("the copy on Drive is damaged\n")
+        except OSError as error:
+            show(f"cannot read the copy on Drive: {error}\n")
+        part.unlink(missing_ok=True)  # so that the download does not continue from it
+    for attempt in range(10):  # Zenodo sometimes drops the connection; continue where it stopped
+        try:
+            run("curl", "-fsSL", "-C", "-", "-o", str(part), URL)
+            break
+        except SystemExit:
+            if attempt == 9:
+                raise
+            time.sleep(PAUSE)
+    if not intact(part):
+        part.unlink()
+        raise SystemExit("the downloaded dataset is damaged; start again")
+    part.replace(ARCHIVE)
+
+
+def dataset_folder() -> Path:
+    return DRIVE / "roof3d" / "data"
+
+
+def prepared_on_drive() -> Path:
+    """The prepared files. The name depends on the code that makes them, so changed code never gets old files."""
+    code = b"".join(
+        (CODE / "src/roof3d/data" / f"{name}.py").read_bytes() for name in ("prepare", "annotations", "tiles")
+    )
+    return dataset_folder() / f"prepared-{hashlib.md5(code).hexdigest()[:8]}.tar"
+
+
+def save_dataset_to_drive() -> None:
+    """Keep the dataset on Drive for the next machine. A file gets its real name only when it is complete."""
+    if not DRIVE.is_dir():
+        return
+    archive, prepared = dataset_folder() / ARCHIVE.name, prepared_on_drive()
+    try:
+        dataset_folder().mkdir(parents=True, exist_ok=True)
+        if not prepared.exists():
+            part = prepared.with_suffix(".part")
+            with tarfile.open(part, "w") as file:
+                for split in ("train", "val"):
+                    for name in ("ids", "region_truth.json"):
+                        file.add(DATA / split / name, f"{split}/{name}")
+            part.replace(prepared)
+            show(f"saved {prepared.name} to Drive\n")
+        if ARCHIVE.exists() and not archive.exists():
+            size, free = ARCHIVE.stat().st_size, shutil.disk_usage(DRIVE).free
+            if free < size + 2e9:  # leave room for the runs
+                show(f"no room on Drive for the dataset: it needs {size / 1e9:.1f} GB, {free / 1e9:.1f} GB are free\n")
+                return
+            part = archive.with_suffix(".part")
+            shutil.copyfile(ARCHIVE, part)
+            part.replace(archive)
+            show("saved the dataset to Drive\n")
+    except OSError as error:  # training is worth more than the copy
+        show(f"copying the dataset to Drive failed: {error}\n")
 
 
 def drive_folder(name: str) -> Path:
@@ -76,7 +154,14 @@ def copy_run(source: Path, target: Path) -> None:
     Existing files are overwritten in place: replacing them would fill the Drive trash.
     """
     target.mkdir(parents=True, exist_ok=True)
-    results = ("last.pt", "best.pt", "log.jsonl", "config.json", "metrics.json", "prediction.png")
+    results = (
+        "last.pt",
+        "best.pt",
+        "log.jsonl",
+        "config.json",
+        "metrics.json",
+        "prediction.png",
+    )
     for name in (*results, "failed.pt", "machine.log"):
         if (source / name).exists():
             shutil.copyfile(source / name, target / name)
@@ -138,7 +223,13 @@ def main() -> None:
     with copying_to_drive(name):
         setup()
         run("nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader")
-        run(sys.executable, "-m", "roof3d.train", *places, *shlex.split(os.environ.get("TRAIN_ARGS", "")))
+        run(
+            sys.executable,
+            "-m",
+            "roof3d.train",
+            *places,
+            *shlex.split(os.environ.get("TRAIN_ARGS", "")),
+        )
         run(sys.executable, "-m", "roof3d.evaluate", *places)
 
 

@@ -1,8 +1,12 @@
 """Tests the copies between the Colab machine and Google Drive, with ordinary folders in their place."""
 
+import hashlib
 import importlib.util
+import shutil
+import tarfile
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -88,3 +92,82 @@ def test_error_messages_reach_drive_when_nobody_is_connected(job, tmp_path, monk
     assert "the reason\nbroken" in (job.drive_folder("test") / "machine.log").read_text()
     assert "stopped: SystemExit('failed with exit code 1')" in (job.drive_folder("test") / "machine.log").read_text()
     assert (job.drive_folder("test") / "failed.pt").exists()
+
+
+@pytest.fixture
+def machine(job, tmp_path, monkeypatch):
+    """A machine with Drive connected and the dataset downloaded and prepared."""
+    (tmp_path / "drive" / "MyDrive").mkdir(parents=True)
+    source = job.CODE / "src" / "roof3d" / "data"
+    source.mkdir(parents=True)
+    for name in ("prepare", "annotations", "tiles"):
+        (source / f"{name}.py").write_text(name)
+    with zipfile.ZipFile(job.ARCHIVE, "w") as file:
+        for split in ("train", "val"):
+            file.writestr(f"ROOF3D/{split}/rgb/1.tif", "image")
+    with tarfile.open(tmp_path / "code.tgz", "w:gz") as file:
+        file.add(job.CODE, ".")
+    monkeypatch.setattr(job, "MD5", hashlib.md5(job.ARCHIVE.read_bytes()).hexdigest())
+    for split in ("train", "val"):
+        (job.DATA / split / "ids").mkdir(parents=True)
+        (job.DATA / split / "ids" / "1.npz").write_text("numbers")
+        (job.DATA / split / "region_truth.json").write_text("truth")
+    return job
+
+
+def empty(job):
+    """The next machine: only Drive and the code are left."""
+    shutil.rmtree(job.DATA)
+    job.ARCHIVE.unlink()
+
+
+def test_the_next_machine_takes_the_dataset_from_drive(machine, monkeypatch):
+    machine.save_dataset_to_drive()
+    empty(machine)
+    commands = []
+    monkeypatch.setattr(machine, "run", lambda *command: commands.append(command))
+    machine.setup()
+    assert (machine.DATA / "val" / "rgb" / "1.tif").read_text() == "image"
+    assert (machine.DATA / "train" / "ids" / "1.npz").read_text() == "numbers"
+    assert ["pip" in command for command in commands] == [True]  # no download, no preparation
+
+
+def test_a_damaged_copy_on_drive_is_not_used(machine, monkeypatch):
+    good = machine.ARCHIVE.read_bytes()
+    machine.save_dataset_to_drive()
+    (machine.dataset_folder() / "roof3d.zip").write_bytes(b"damaged")
+    empty(machine)
+    monkeypatch.setattr(machine, "run", lambda *command: Path(command[-2]).write_bytes(good))
+    machine.download()
+    assert machine.ARCHIVE.read_bytes() == good
+
+
+def test_changed_preparation_code_does_not_get_old_files(machine):
+    machine.save_dataset_to_drive()
+    (machine.CODE / "src" / "roof3d" / "data" / "tiles.py").write_text("changed")
+    assert not machine.prepared_on_drive().exists()
+
+
+def test_a_full_drive_does_not_stop_training(machine, monkeypatch, capsys):
+    monkeypatch.setattr(machine.shutil, "disk_usage", lambda path: shutil._ntuple_diskusage(1, 1, 0))
+    machine.save_dataset_to_drive()
+    assert "no room on Drive" in capsys.readouterr().out
+    assert not (machine.dataset_folder() / "roof3d.zip").exists()
+
+
+def test_a_broken_download_continues(machine, monkeypatch):
+    good = machine.ARCHIVE.read_bytes()
+    machine.ARCHIVE.unlink()
+    monkeypatch.setattr(machine, "PAUSE", 0)
+
+    def curl(*command):
+        assert "-C" in command
+        part = Path(command[-2])
+        have = part.read_bytes() if part.exists() else b""
+        part.write_bytes(good[: len(have) + len(good) // 2 + 1])
+        if not have:
+            raise SystemExit("failed with exit code 18")
+
+    monkeypatch.setattr(machine, "run", curl)
+    machine.download()
+    assert machine.ARCHIVE.read_bytes() == good
