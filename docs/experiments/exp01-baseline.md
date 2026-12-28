@@ -66,10 +66,11 @@ are copied to `runs/baseline-f1` every hour; the Mac must stay awake for this. I
 disappears, `start` a new one and give the same `train` command: it continues from the last copy.
 To keep hourly copies in Google Drive as well (folder `roof3d/runs/<name>`), run
 `colab drivemount -s roof3d` between `start` and `train`, once per machine, and approve it in the browser.
+Colab asks for that approval again for every new machine, so nobody can connect Drive while you are away.
 A new machine with Drive connected continues from the newest copy. The Mac should still stay connected:
 Colab only lists training without a connection for its Pro+ plan.
-The job scores the model on the dev region only. The test tile is for the final score, once, on this
-computer: `uv run python -m roof3d.evaluate --run-dir runs/baseline-f1 --test`.
+The job scores the model on the dev region only. The test tile is for the final score, once
+(`scripts/final_score.py`).
 RGB-only comparison: `scripts/colab.sh train rgb --no-use-dsm --no-topo-loss`.
 
 ### Trial run `timing-2` (27 December 2026)
@@ -279,7 +280,8 @@ After that the best run is repeated with another seed, to see how much the score
 
 Choose the model and the line thickness on the dev region, then score the test tile a single time.
 
-It runs on Colab, like all model work. The model, the views, the line threshold and the thickness are written down
+It runs on Colab, like all model work, with `scripts/final_score.py`. The same command first scores the dev region
+and must repeat the known dev scores; only then does it score the test tile. The model, the views, the line threshold and the thickness are written down
 here first; the result does not change them.
 
 ## Choices the papers leave open
