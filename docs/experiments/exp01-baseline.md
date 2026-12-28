@@ -2,7 +2,7 @@
 
 **Status:** the run `baseline-f1` was stopped by hand after epoch 26 of 150 because the score no longer
 improved. Best: epoch 13, dev_F1 .1503. See [why it stopped improving](#why-baseline-f1-stopped-improving).
-The test tile has not been scored. `baseline-f1` replaced `baseline`, which was stopped after epoch 17
+The final model was scored on the test tile once, on 29 December 2026: see "Final test score". `baseline-f1` replaced `baseline`, which was stopped after epoch 17
 because it chose its best epoch by the loss instead of by the scores we report.
 
 ## What it reproduces
@@ -17,7 +17,8 @@ paper, using open-source parts (`segmentation_models_pytorch`, `torchvision`, `s
 | U-Net ResNet34, RGB only | .115 / .279 / .163 | .183 / .371 / .245 |
 | DepthAtt-EfficientUnetB3 | .138 / .303 / .190 | **.207 / .398 / .272** |
 | DepthAtt-EfficientUnetB3-Topo | **.149 / .312 / .202** | .197 / .361 / .255 |
-| Ours | not run yet | not run yet |
+| Our first baseline (`baseline-f1`) | .129 / .224 / .163 | .208 / .275 / .237 |
+| **Ours, final** (`zoom2-height`; see the limits at the end) | **.248 / .368 / .297** | **.349 / .484 / .405** |
 
 **AP** (average precision) and **AR** (average recall) run from 0 to 1. AR asks "how many real roofs did
 we find?"; AP also punishes invented roofs. A roof counts as found when prediction and truth overlap
@@ -311,6 +312,24 @@ here first; the result does not change them.
 were chosen on the same images.
 
 An earlier 2-epoch trial of the program (`timing-2`) was also scored on the test tile (AP .008 / .003). Nothing was chosen from it.
+
+**Result, 29 December 2026** (`runs/final-test/metrics.json`). The same command first gave the known dev scores again.
+
+| Test tile, F1 | Planes | Sections | Mean |
+|---|---|---|---|
+| Paper, DepthAtt-EfficientUnetB3-Topo | .202 | .255 | .229 |
+| Our first baseline | .163 | .237 | .200 |
+| **Our final model** | **.297** | **.405** | **.351** |
+
+What to keep in mind:
+
+- We count 803 sections and 1714 planes, the paper 932 and 1949. If all the missing roofs were real misses, and AP and AR both
+  fell in proportion, we would get about .261 / .349, mean .305. That is a rough estimate, still above the paper.
+- It is one training run. The repeat with another seed was stopped early, so the chance variation is not known.
+- We did not check on the map whether training regions overlap the test tile. One sign against a large effect: the gain over our
+  baseline is about the same on the dev region (.150 to .259, 1.72 times) and on the test tile (.200 to .351, 1.75 times). But an
+  overlap of training regions with the dev region is not checked either.
+- The test tile is now used. Later models need to be compared on the dev region, or on new images.
 
 ## Choices the papers leave open
 
