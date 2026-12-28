@@ -5,7 +5,9 @@
 A run's name is <what>-<seed>: control, random (random start instead of ImageNet weights) or an idea from
 training/ideas.py. Runs train one after another (--at-once 2 if the GPU has room for two) and are scored
 while the next one trains. The settings and the rule for judging are in docs/experiments/exp02-ideas.md.
-Runs that are already in metrics.json are skipped.
+Runs that are already in metrics.json are skipped. To see them in Weights & Biases, run this at the same time:
+
+    uv run python -m roof3d.track runs/ideas/control-42 runs/ideas/control-7 runs/ideas/cldice-42 --follow roof3d
 """
 
 import argparse
@@ -100,6 +102,7 @@ def main() -> None:
         def finish(name: str, minutes: float) -> None:
             report[name] = {"minutes": minutes, **judge(args.out / name, args.data_dir, pool)}
             report_file.write_text(json.dumps(report, indent=2))
+            (args.out / name / "metrics.json").write_text(json.dumps(report[name], indent=2))  # for roof3d.track
             short = {way: report[name][way]["honest_F1"] for way in ("shared", "own") if way in report[name]}
             print("RESULT", name, json.dumps(short), flush=True)
 
