@@ -252,8 +252,10 @@ listed here, also the failed ones, and why each rule was written before its resu
 | # | Try | Reason | Rule | Result |
 |---|---|---|---|---|
 | 1 | `decoding`: average 8 views and both models; split roofs where a line is only faintly predicted (`scripts/tune_decoding.py`) | missed lines cost the most, and a line often has some probability without winning | keep a part only if the F1 on roofs that did not choose the settings ("honest") rises by .005 or more | **splitting at faint lines: kept.** Views and averaging: dropped. Details below |
-| 2 | `zoom2-height`: 14 more epochs at 2x with the full-size height branch (`HeightDetail`) | the network sees heights only on a 32 times smaller grid, too coarse for a ridge | keep the branch if its final F1 beats try 3 by .005 or more | planned |
-| 3 | `zoom2-longer`: the same 14 epochs without the branch | shows whether the branch or the longer training helped | keep if better than `pretrained-b3-zoom2` | planned |
+| 2 | `zoom2-height`: 14 more epochs at 2x with the full-size height branch (`HeightDetail`) | the network sees heights only on a 32 times smaller grid, too coarse for a ridge | keep the branch if its final F1 beats try 3 by .005 or more | **kept**: .253 against .243 (honest .236 against .228) |
+| 3 | `zoom2-longer`: the same 14 epochs without the branch | shows whether the branch or the longer training helped | keep if better than `pretrained-b3-zoom2` | **better**: .243 against .232 (honest .228 against .220), so longer training helps by itself |
+| 4 | `zoom2-height-seed7`: try 2 again with seed 7 (another order of the training images; the same start at epoch 21) | shows how much a score changes by chance | none, it only measures. If it differs from try 2 by more than .010, the gain of the branch is not certain | running |
+| 5 | `zoom2-height-55`: 20 more epochs after try 2, learning rate back up, then 10 times smaller again after epoch 49 | 14 more epochs helped in both tries | keep if the honest F1 is .005 or more above try 2; if not, stop training | running |
 
 Tries 2 and 3 are scored with the splitting of try 1; the search now also covers thresholds down to .03, because
 .1 was the lowest one tried and often the best.
@@ -274,7 +276,21 @@ The network often sees a missing line, but gives it only 10 to 40 %, so "roof" w
 Compare honest scores only with each other: each is the mean of two half regions, which is a bit lower
 than the score of the whole region (.191 against .202 for the same method).
 
-After that the best run is repeated with another seed, to see how much the score changes by chance.
+Result of tries 2 and 3, scored in the same way:
+
+| Model | 3 px lines, as before | Most likely class: best / honest | Faint lines count: best / honest |
+|---|---|---|---|
+| Try 2, height branch, 1 view | .225 | .230 / .221 | **.253 / .236** |
+| Try 2, 8 views | .228 | .233 / .223 | .259 / .242 |
+| Try 3, no branch, 1 view | .212 | .218 / .208 | .243 / .228 |
+| Try 3, 8 views | .222 | .226 / .216 | .250 / .234 |
+| Tries 2, 3 and the old model averaged, 8 views | .218 | .223 / .213 | .250 / .235 |
+
+Even the old way of scoring (3 px lines) is now above .213. Each result is one training run, so a difference of .01 can
+still be partly chance; try 4 measures that. The first start of try 2 failed after seconds, because the machine repeated the
+job before it (fixed in `scripts/colab.sh`); nothing was trained in it.
+
+For the final model, 8 views are used only if their honest F1 is .005 or more above 1 view.
 
 ### Final test score (after the zoom test, once)
 
