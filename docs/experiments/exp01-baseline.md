@@ -230,18 +230,38 @@ Decided beforehand: compare the mean dev_F1 of epochs 18-21 with the .183 of `pr
 The limits are our choice: we never repeated a run, so the difference that chance alone makes is unknown. The zoom
 run also gets 4 more epochs. At 1x the scores were already level from epoch 9, so that should matter little.
 
-Expected cost (estimate): about 1.8 hours and 2.4 units on a T4, of which 46 minutes are setup.
+#### Result: zoom alone barely helps
+
+Mean dev_F1 of epochs 18-21: **.193**, so "unclear" by the rule. Final scores of epoch 21 on the dev region:
+
+| F1 | Planes, 3 px lines | Planes, 6 px | Sections, 6 px |
+|---|---|---|---|
+| 1x (`pretrained-b3-lrdrop`) | .191 | .167 | .198 |
+| 2x (`pretrained-b3-zoom2`) | .190 | .179 | **.211** |
+
+`evaluate.py` did not calculate the section F1 with 3 px lines. Even the best line thickness for each task gives
+a mean of only .201, below the .213 we asked for. The run needed about 5 units; the estimate was 2.4.
+
+### Towards .213 on the dev region: every try
+
+The number to beat: the mean of plane and section F1 with 3 px lines is .196 at 1x. The target is **.213**.
+All tries use the same 81 dev images, so with many tries the best one is partly luck. That is why every try is
+listed here, also the failed ones, and why each rule was written before its result was known.
+
+| # | Try | Reason | Rule | Result |
+|---|---|---|---|---|
+| 1 | `decoding`: average 8 views and both models; split roofs where a line is only faintly predicted (`scripts/tune_decoding.py`) | missed lines cost the most, and a line often has some probability without winning | keep a part only if the F1 on roofs that did not choose the settings ("honest") rises by .005 or more | running |
+| 2 | `zoom2-height`: 14 more epochs at 2x with the full-size height branch (`HeightDetail`) | the network sees heights only on a 32 times smaller grid, too coarse for a ridge | keep the branch if its final F1 beats try 3 by .005 or more | planned |
+| 3 | `zoom2-longer`: the same 14 epochs without the branch | shows whether the branch or the longer training helped | keep if better than `pretrained-b3-zoom2` | planned |
+
+After that the best run is repeated with another seed, to see how much the score changes by chance.
 
 ### Final test score (after the zoom test, once)
 
 Choose the model and the line thickness on the dev region, then score the test tile a single time:
 
-```bash
-uv run python -m roof3d.evaluate --run-dir runs/<chosen run> --test
-```
-
-This will run on Colab, like all model work from now on. `scripts/colab.sh` cannot do it yet: its `train` command
-scores only the dev region. A new machine needs about 1.5 units (estimate), nearly all for setup.
+It runs on Colab, like all model work. The model, the views, the line threshold and the thickness are written down
+here first; the result does not change them.
 
 ## Choices the papers leave open
 

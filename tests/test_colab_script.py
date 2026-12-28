@@ -88,7 +88,7 @@ def test_checkpoint_is_not_replaced_when_its_best_model_cannot_be_copied(project
 FAKE_COLAB_WITH_SMALL_UPLOADS = """#!/bin/bash
 case $1 in
 upload)
-    [[ $(wc -c <"$4") -le 1000 ]] || { echo "Upload failed: timed out"; exit 1; }
+    [[ $(wc -c <"$4") -le 20000 ]] || { echo "Upload failed: timed out"; exit 1; }
     cp "$4" "${5/#\\/content/$MACHINE}" ;;
 exec)
     [[ " $* " != *" -f "* ]] || exit 0  # the training itself
@@ -102,11 +102,11 @@ def test_big_checkpoints_reach_a_new_machine_in_pieces(project):
     (project / "bin" / "colab").write_text(FAKE_COLAB_WITH_SMALL_UPLOADS)
     run = project / "runs" / "test"
     run.mkdir(parents=True)
-    contents = {"log.jsonl": b"{}\n", "best.pt": os.urandom(4500), "last.pt": os.urandom(4500)}
+    contents = {"log.jsonl": b"{}\n", "best.pt": os.urandom(90000), "last.pt": os.urandom(90000)}
     for file, content in contents.items():
         (run / file).write_bytes(content)
     (project / "machine" / "piece-zzz").write_text("left over from an upload that broke off")
-    result = run_script(project, "train", "test", PIECE_BYTES="1000")
+    result = run_script(project, "train", "test", PIECE_BYTES="20000")
     assert result.returncode == 0, result.stdout + result.stderr
     received = project / "machine" / "runs" / "test"
     assert {file.name: file.read_bytes() for file in received.iterdir()} == contents

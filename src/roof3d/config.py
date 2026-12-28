@@ -12,6 +12,7 @@ class TrainConfig:
     encoder: str = "efficientnet-b3"
     pretrained: bool = False  # True = the encoder starts from ImageNet weights; not in the papers
     use_dsm: bool = True  # False = RGB only, the comparison model
+    height_detail: bool = False  # True = the full-size height map also helps to draw the lines; not in the papers
     zoom: int = 1  # 2 = the network sees everything twice as large; not in the papers
     topo_loss: bool = True  # the paper's "-Topo" variant, best on roof planes
 

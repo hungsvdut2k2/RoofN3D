@@ -4,7 +4,7 @@ from pycocotools import mask as coco_mask
 
 from roof3d.data.labels import PLANE_LINE, SECTION_LINE, SEGMENT
 from roof3d.eval.metrics import confusion, encode_instances, instance_metrics, iou_per_class
-from roof3d.eval.postprocess import instance_scores, split_instances
+from roof3d.eval.postprocess import instance_scores, split_by_probability, split_instances
 
 
 def row_of_houses():
@@ -76,3 +76,14 @@ def test_far_apart_groups_are_scored_together():
     result = instance_metrics([invented, roofs[1], roofs[2]], [0.9, 0.8, 0.7], list(roofs.values()))
     assert result["AR"] == pytest.approx(2 / 3)
     assert result["AP"] == pytest.approx(2 / 3 * 67 / 101, abs=1e-6)  # precision 2/3 up to recall 2/3
+
+
+def test_a_faint_line_still_splits_two_roofs():
+    prob = np.zeros((4, 20, 40), np.float32)
+    prob[SEGMENT] = 1
+    prob[SEGMENT, :, 19:21], prob[SECTION_LINE, :, 19:21] = 0.7, 0.3  # never the most likely class
+    assert split_instances(prob.argmax(0), "section", 0).max() == 1
+    for task in ("plane", "section"):
+        found = split_by_probability(prob, task, 0.2, 1)
+        assert found.max() == 2 and (found > 0).all() and found[0, 0] != found[0, -1]
+        assert split_by_probability(prob, task, 0.4, 1).max() == 1

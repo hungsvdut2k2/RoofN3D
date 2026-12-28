@@ -5,7 +5,9 @@ The environment variables RUN_NAME and TRAIN_ARGS hold the run's name and option
 
 If Google Drive is connected (`colab drivemount -s roof3d`, before this job starts), the results are
 copied to the Drive folder roof3d/runs/<name> every hour, and a new machine continues from there.
-The dataset is kept in roof3d/data, so that a new machine need not download and prepare it again.
+With the variable JOB, those Python arguments run instead of the training, for example
+"scripts/tune_decoding.py ..." or "-m pytest". The dataset is kept in roof3d/data, so that a new machine
+need not download and prepare it again.
 """
 
 import hashlib
@@ -223,6 +225,9 @@ def main() -> None:
     with copying_to_drive(name):
         setup()
         run("nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader")
+        if os.environ.get("JOB"):
+            run(sys.executable, *shlex.split(os.environ["JOB"]))
+            return
         run(
             sys.executable,
             "-m",
@@ -233,5 +238,21 @@ def main() -> None:
         run(sys.executable, "-m", "roof3d.evaluate", *places)
 
 
+def give_back() -> None:
+    from google.colab import runtime
+
+    runtime.unassign()
+
+
 if __name__ == "__main__":
-    main()
+    # A rented machine costs units until it is given back. If no new job arrives in time after this one,
+    # for example because our own computer went offline, the machine gives itself back.
+    # The clock lives in sys because the next job runs in the same Python process and must stop it.
+    if hasattr(sys, "give_back_clock"):
+        sys.give_back_clock.cancel()
+    try:
+        main()
+    finally:
+        sys.give_back_clock = threading.Timer(60 * float(os.environ.get("KEEP_MINUTES", 45)), give_back)
+        sys.give_back_clock.daemon = True
+        sys.give_back_clock.start()

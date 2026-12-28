@@ -31,15 +31,35 @@ RADII = (0, 1, 2, 3, PAPER_RADIUS)
 WORKERS = 6  # scorings that run at the same time; each needs about 0.5 GB of memory
 
 
+def turn(image: torch.Tensor, view: int) -> torch.Tensor:
+    """View 0 to 3: turned by 0, 90, 180, 270 degrees. View 4 to 7: the same, mirrored first."""
+    return torch.rot90(image.flip(-1) if view >= 4 else image, view % 4, (-2, -1))
+
+
+def turn_back(image: torch.Tensor, view: int) -> torch.Tensor:
+    image = torch.rot90(image, -(view % 4), (-2, -1))
+    return image.flip(-1) if view >= 4 else image
+
+
 @torch.no_grad()
-def predict_region(model: torch.nn.Module, split_dir: Path, region: Region, zoom: int = 1) -> np.ndarray:
-    """Class probabilities (4, H, W) of a whole region in original pixels, averaged where patches overlap."""
+def predict_region(
+    model: torch.nn.Module, split_dir: Path, region: Region, zoom: int = 1, views: int = 1
+) -> np.ndarray:
+    """Class probabilities (4, H, W) of a whole region in original pixels, averaged where patches overlap.
+
+    With 8 views the network also sees every patch turned and mirrored, and the 8 answers are averaged.
+    """
     device = next(model.parameters()).device
     dataset = Roof3DDataset(split_dir, region.patches)
     patches = {}
     for number, item in zip(region.patches, dataset, strict=True):
         image = item["image"][None].to(device)
-        patches[number] = predict(lambda crop, _: model(crop), image, zoom)[0].cpu().numpy()
+        total = 0
+        for view in range(views):
+            turned = turn(image, view)
+            with torch.autocast("cuda", enabled=device.type == "cuda" and views > 1):
+                total = total + turn_back(predict(lambda crop, _: model(crop), turned, zoom), view)
+        patches[number] = (total / views)[0].cpu().numpy()
     return stitch_mean(region, patches)
 
 
@@ -81,7 +101,10 @@ def score_dev(patches: list[np.ndarray], split_dir: Path, pool: Executor) -> dic
 
 def draw(prob: np.ndarray, split_dir: Path, region: Region, radius: int, path: Path) -> None:
     """Image with the RGB tile on top and the predicted roof planes in random colours below."""
-    images = {n: item["image"][:3].numpy() for n, item in zip(region.patches, Roof3DDataset(split_dir, region.patches), strict=True)}
+    images = {
+        n: item["image"][:3].numpy()
+        for n, item in zip(region.patches, Roof3DDataset(split_dir, region.patches), strict=True)
+    }
     rgb = ((stitch_mean(region, images).transpose(1, 2, 0) + 1) * 127.5).astype(np.uint8)
     planes = split_instances(prob.argmax(0), "plane", radius)
     colours = np.random.default_rng(0).integers(60, 256, (planes.max() + 1, 3), dtype=np.uint8)
@@ -89,12 +112,19 @@ def draw(prob: np.ndarray, split_dir: Path, region: Region, radius: int, path: P
     Image.fromarray(np.concatenate([rgb, colours[planes]])).save(path)
 
 
-def evaluate(run_dir: Path, data_dir: Path, test: bool = False) -> dict:
-    checkpoint = torch.load(run_dir / "best.pt", map_location="cpu", weights_only=True)
+def load_model(path: Path) -> tuple[dict, RoofUnet]:
+    """A saved checkpoint and its network, ready to predict."""
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     config = checkpoint["config"]
-    model = RoofUnet(config["encoder"], config["use_dsm"], config.get("pretrained", False))  # older runs lack it
+    options = (config.get(name, False) for name in ("pretrained", "height_detail"))  # older runs lack them
+    model = RoofUnet(config["encoder"], config["use_dsm"], *options)
     model.load_state_dict(checkpoint["model"])
-    model.to(pick_device()).eval()
+    return checkpoint, model.to(pick_device()).eval()
+
+
+def evaluate(run_dir: Path, data_dir: Path, test: bool = False) -> dict:
+    checkpoint, model = load_model(run_dir / "best.pt")
+    config = checkpoint["config"]
 
     places = {"dev": (data_dir / "train", DEV_REGION)}
     if test:

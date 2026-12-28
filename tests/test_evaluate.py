@@ -10,6 +10,7 @@ from pycocotools import mask as coco_mask
 from roof3d import evaluate as evaluation
 from roof3d.config import TrainConfig
 from roof3d.data.tiles import Region
+from roof3d.evaluate import turn, turn_back
 from roof3d.models.unet import RoofUnet
 from roof3d.training.trainer import Trainer
 
@@ -70,10 +71,19 @@ def test_scores_of_an_epoch(places):
     perfect = np.stack([house == 0, house == 1, house == 2, house == 3]).astype(np.float32)
     with ProcessPoolExecutor(2) as pool:
         right = evaluation.score_dev([perfect], data / "train", pool)
-        nothing = evaluation.score_dev([np.stack([np.ones((512, 512), np.float32)] + [house * 0.0] * 3)], data / "train", pool)
+        nothing = evaluation.score_dev(
+            [np.stack([np.ones((512, 512), np.float32)] + [house * 0.0] * 3)], data / "train", pool
+        )
     names = {f"dev_{task}_{metric}" for task in ("plane", "section") for metric in ("AP", "AR", "F1")}
     names |= {"dev_IoU_background", "dev_IoU_segment", "dev_IoU_plane_line", "dev_IoU_section_line", "dev_F1"}
     assert right.keys() == nothing.keys() == names
     assert right["dev_F1"] == (right["dev_plane_F1"] + right["dev_section_F1"]) / 2 > 0.7
     assert right["dev_IoU_segment"] > 0.9
     assert nothing["dev_F1"] == nothing["dev_plane_AP"] == nothing["dev_IoU_segment"] == 0
+
+
+def test_views_are_turned_back_and_all_different():
+    image = torch.arange(16.0).view(1, 1, 4, 4)
+    views = [turn(image, view) for view in range(8)]
+    assert all(torch.equal(turn_back(view, number), image) for number, view in enumerate(views))
+    assert len({tuple(view.flatten().tolist()) for view in views}) == 8

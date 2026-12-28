@@ -1,7 +1,7 @@
 """Train the baseline. Run the same command again to continue after an interruption.
 
-    python -m roof3d.train --run-dir runs/baseline
-    python -m roof3d.train --run-dir runs/rgb --no-use-dsm --no-topo-loss
+python -m roof3d.train --run-dir runs/baseline
+python -m roof3d.train --run-dir runs/rgb --no-use-dsm --no-topo-loss
 """
 
 import argparse
@@ -43,12 +43,10 @@ def main() -> None:
         "pin_memory": torch.cuda.is_available(),
         "persistent_workers": config.num_workers > 0,
     }
-    train_loader = DataLoader(
-        Roof3DDataset(split_dir, train_patches()), shuffle=True, drop_last=True, **options
-    )
+    train_loader = DataLoader(Roof3DDataset(split_dir, train_patches()), shuffle=True, drop_last=True, **options)
     dev_loader = DataLoader(Roof3DDataset(split_dir, DEV_REGION.patches), **options)
 
-    trainer = Trainer(RoofUnet(config.encoder, config.use_dsm, config.pretrained), config)
+    trainer = Trainer(RoofUnet(config.encoder, config.use_dsm, config.pretrained, config.height_detail), config)
     checkpoint = Path(config.run_dir) / "last.pt"
     if checkpoint.exists():
         trainer.load(checkpoint)

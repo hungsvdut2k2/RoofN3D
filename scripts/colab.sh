@@ -3,6 +3,8 @@
 #
 #   scripts/colab.sh start L4                 rent a machine (costs units until "stop"!)
 #   scripts/colab.sh train baseline [options] set up, train, evaluate; options go to roof3d.train
+#   scripts/colab.sh job tune scripts/x.py .. run another Python script or module (-m) instead of training
+#   scripts/colab.sh put baseline             copy its best model from here to the machine
 #   scripts/colab.sh save baseline            copy the results so far to runs/baseline
 #   scripts/colab.sh stop                     give the machine back
 #
@@ -19,7 +21,7 @@
 # runs/<name>/last.pt.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-session=roof3d
+session=${SESSION:-roof3d}  # set SESSION to use a second machine at the same time
 
 # Download next to the old file first, so a broken download cannot destroy a good one.
 fetch() {
@@ -69,6 +71,13 @@ rm /content/piece-*
     [[ $answer == *RECEIVED* ]] || { echo "$1 did not arrive intact: $answer" >&2; return 1; }
 }
 
+send_code() {
+    local folders=(src/roof3d)
+    for folder in scripts tests; do [[ ! -d $folder ]] || folders+=("$folder"); done
+    COPYFILE_DISABLE=1 tar czf "$archive" --exclude __pycache__ pyproject.toml "${folders[@]}"
+    colab upload -s "$session" "$archive" /content/code.tgz
+}
+
 save_every_hour() {
     # When asked to stop: during the wait, stop at once; during a copy, finish the copy first.
     trap 'kill "$nap" 2>/dev/null; exit 0' TERM
@@ -102,8 +111,7 @@ train)
     saver=
     # At the end, also after an error: let the tracker upload the last results and finish.
     trap 'rm -f "$archive"; stop_saving; [[ -z $tracker ]] || { kill -TERM "$tracker"; wait "$tracker"; } || true' EXIT
-    COPYFILE_DISABLE=1 tar czf "$archive" --exclude __pycache__ pyproject.toml src/roof3d
-    colab upload -s "$session" "$archive" /content/code.tgz
+    send_code
     if [[ -f runs/$name/last.pt ]]; then
         # Never replace a checkpoint that is already on the machine: it is newer than ours.
         answer=$(echo "%%bash
@@ -127,9 +135,27 @@ rm -f /content/piece-*  # left over from an upload that broke off
     save_every_hour >>"runs/$name/save.log" 2>&1 &
     saver=$!
     # --timeout 0: do not give up during long silent steps such as the dataset download
-    remote --timeout 0 --env "RUN_NAME=$name" --env "TRAIN_ARGS=$*" -f scripts/colab_job.py </dev/null 2>&1 |
+    remote --timeout 0 --env "RUN_NAME=$name" --env "TRAIN_ARGS=$*" --env "KEEP_MINUTES=${KEEP_MINUTES:-45}" -f scripts/colab_job.py </dev/null 2>&1 |
         tee -a "runs/$name/job.log"
     stop_saving # two copies at the same time would write the same files
+    scripts/colab.sh save "$name"
+    ;;
+put)
+    name=${2:?which run?}
+    echo "%%bash
+mkdir -p '/content/runs/$name'
+rm -f /content/piece-*" | remote
+    send best.pt
+    ;;
+job)
+    name=${2:?give the job a name}
+    shift 2
+    mkdir -p "runs/$name"
+    archive=$(mktemp)
+    trap 'rm -f "$archive"' EXIT
+    send_code
+    remote --timeout 0 --env "RUN_NAME=$name" --env "JOB=$*" --env "KEEP_MINUTES=${KEEP_MINUTES:-45}" -f scripts/colab_job.py </dev/null 2>&1 |
+        tee -a "runs/$name/job.log"
     scripts/colab.sh save "$name"
     ;;
 save)
@@ -146,5 +172,5 @@ save)
     done
     ;;
 stop) colab stop -s "$session" ;;
-*) sed -n '2,18p' "$0"; exit 1 ;;
+*) sed -n '2,9p' "$0"; exit 1 ;;
 esac

@@ -31,10 +31,31 @@ def split_instances(classes: np.ndarray, task: str, line_radius: int = 6) -> np.
     seeds = label(roof & ~thick_lines, connectivity=1)
     surface = roof.astype(np.uint8) + 2 * lines.astype(np.uint8)
     instances = watershed(surface, seeds, mask=classes != BACKGROUND)
-    if task == "section":
-        too_small = np.bincount(instances.ravel()) * PIXEL_AREA < MIN_SECTION_AREA
-        instances[too_small[instances]] = 0
+    return drop_small_sections(instances) if task == "section" else instances
+
+
+def drop_small_sections(instances: np.ndarray) -> np.ndarray:
+    too_small = np.bincount(instances.ravel()) * PIXEL_AREA < MIN_SECTION_AREA
+    instances[too_small[instances]] = 0
     return instances
+
+
+def split_by_probability(prob: np.ndarray, task: str, threshold: float, line_radius: int) -> np.ndarray:
+    """(4, H, W) class probabilities -> (H, W) instance numbers. Not in the papers.
+
+    split_instances only sees the most likely class, so a line with probability .4 on a roof with .6 is
+    lost and two roofs become one. Here a pixel belongs to a line from `threshold` on, and the roofs then
+    grow back until they meet where a line is most likely.
+    """
+    if task not in ("section", "plane"):
+        raise ValueError(f"unknown task {task!r}")
+    line = prob[SECTION_LINE] + (prob[PLANE_LINE] if task == "plane" else 0)
+    roof = prob.argmax(0) != BACKGROUND
+    lines = line >= threshold
+    thick_lines = isotropic_dilation(lines, line_radius) if lines.any() else lines
+    seeds = label(roof & ~thick_lines, connectivity=1)
+    instances = watershed((255 * line.clip(0, 1)).astype(np.uint8), seeds, mask=roof)
+    return drop_small_sections(instances) if task == "section" else instances
 
 
 def instance_scores(instances: np.ndarray, confidence: np.ndarray) -> dict[int, float]:

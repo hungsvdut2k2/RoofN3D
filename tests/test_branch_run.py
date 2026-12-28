@@ -8,6 +8,7 @@ import torch
 from torch import nn
 
 from roof3d.config import TrainConfig
+from roof3d.models.unet import RoofUnet
 from roof3d.training.trainer import Trainer
 
 spec = importlib.util.spec_from_file_location("branch_run", Path(__file__).parent.parent / "scripts" / "branch_run.py")
@@ -48,3 +49,26 @@ def test_branch_never_touches_an_existing_run(source, tmp_path):
         script.branch(source, source)
     script.branch(source, tmp_path / "new")
     assert {path.name: path.read_bytes() for path in source.iterdir()} == before
+
+
+def test_height_branch_can_be_added_without_changing_the_predictions(tmp_path):
+    def roof_trainer(folder, height_detail):
+        config = TrainConfig(run_dir=str(folder), encoder="resnet34", topo_loss=False, height_detail=height_detail)
+        return Trainer(RoofUnet("resnet34", height_detail=height_detail), config, torch.device("cpu"))
+
+    image, label = torch.randn(2, 5, 64, 64), torch.randint(0, 4, (2, 64, 64))
+    (tmp_path / "old").mkdir()
+    old = roof_trainer(tmp_path / "old", False)
+    old.compute_loss(image, label)[0].backward()
+    old.update_weights()
+    old.save(tmp_path / "old" / "last.pt")
+    (tmp_path / "old" / "log.jsonl").touch()
+    script.branch(tmp_path / "old", tmp_path / "new", height_detail=True)
+    new = roof_trainer(tmp_path / "new", True)
+    new.load(tmp_path / "new" / "last.pt")
+    assert torch.allclose(new.model.eval()(image), old.model.eval()(image), atol=1e-5)
+    before = new.model.detail.add[0].weight.clone()
+    new.model.train()
+    new.compute_loss(image, label)[0].backward()
+    new.update_weights()  # the optimiser accepts the old state and also trains the new branch
+    assert not torch.equal(new.model.detail.add[0].weight, before)

@@ -44,10 +44,61 @@ class DepthAttention(nn.Module):
         return features * self.spatial(depth) * self.channel(depth)
 
 
-class RoofUnet(nn.Module):
-    """(B, 4, H, W) image -> (B, 4, H, W) class scores. H and W must be multiples of 32."""
+class HeightDetail(nn.Module):
+    """Give the decoder the shape of the roofs at full size. Not in the papers.
 
-    def __init__(self, encoder: str = "efficientnet-b3", use_dsm: bool = True, pretrained: bool = False):
+    DepthAttention sees heights only on a 32 times smaller grid, too coarse for a ridge or a step between
+    two roofs. This branch looks at the slopes in x and y and at the height above the surroundings.
+    Its results are added to the features the decoder already uses. They start at exactly zero, so a
+    trained network keeps its predictions when the branch is added to it.
+    """
+
+    WIDTHS = (24, 32, 48, 64)  # channels at 1, 1/2, 1/4 and 1/8 of the image size
+
+    def __init__(self, targets: list[int]):
+        super().__init__()
+        inputs = (3, *self.WIDTHS)
+        self.stages = nn.ModuleList(
+            nn.Sequential(conv_relu_bn(inputs[i], width, stride=1 if i == 0 else 2), conv_relu_bn(width, width))
+            for i, width in enumerate(self.WIDTHS)
+        )
+        self.add = nn.ModuleList(nn.Conv2d(w, t, 1) for w, t in zip(self.WIDTHS, targets, strict=True))
+        for layer in self.add:
+            nn.init.zeros_(layer.weight)
+            nn.init.zeros_(layer.bias)
+
+    @staticmethod
+    def describe(height: torch.Tensor) -> torch.Tensor:
+        """(B, 1, H, W) heights in units of 10 m -> (B, 3, H, W): slope in x, slope in y, local height."""
+        height = height.float()
+        padded = F.pad(height, (1, 1, 1, 1), mode="replicate")
+        slope_x = padded[:, :, 1:-1, 2:] - padded[:, :, 1:-1, :-2]
+        slope_y = padded[:, :, 2:, 1:-1] - padded[:, :, :-2, 1:-1]
+        around = F.avg_pool2d(height, 65, stride=1, padding=32, count_include_pad=False)
+        # 10 x: a 45 degree roof gives 0.6 (0.3 with zoom 2). Walls would be far larger, so limit them.
+        return torch.cat([10 * slope_x, 10 * slope_y, height - around], 1).clamp(-3, 3)
+
+    def forward(self, height: torch.Tensor) -> list[torch.Tensor]:
+        x, results = self.describe(height), []
+        for stage, add in zip(self.stages, self.add, strict=True):
+            x = stage(x)
+            results.append(add(x))
+        return results
+
+
+class RoofUnet(nn.Module):
+    """(B, 5, H, W) image -> (B, 4, H, W) class scores. H and W must be multiples of 32.
+
+    Without height_detail the fifth channel (height in units of 10 m) is not used and may be missing.
+    """
+
+    def __init__(
+        self,
+        encoder: str = "efficientnet-b3",
+        use_dsm: bool = True,
+        pretrained: bool = False,
+        height_detail: bool = False,
+    ):
         super().__init__()
         # The group's 2023 paper trains from scratch. ImageNet weights (learned from everyday photos) are
         # our own variant; they replace only the random start of the encoder.
@@ -65,6 +116,8 @@ class RoofUnet(nn.Module):
         self.attention = DepthAttention(channels[-1]) if use_dsm else None
         self.decoder = UnetDecoder(channels, decoder_channels=(256, 128, 64, 32, 16))
         self.head = nn.Conv2d(16, len(CLASS_NAMES), 3, padding=1)
+        # Last, so that the numbering of the older weights in a saved optimiser stays the same.
+        self.detail = HeightDetail([16, *channels[1:4]]) if height_detail else None
 
     def forward(self, image: torch.Tensor) -> torch.Tensor:
         rgb = ((image[:, :3] + 1) / 2 - self.mean) / self.std  # changes nothing without pretrained weights
@@ -72,5 +125,10 @@ class RoofUnet(nn.Module):
         if self.widen is not None:
             features[-1] = F.silu(self.encoder._bn1(self.widen(features[-1])))
         if self.attention is not None:
-            features[-1] = self.attention(features[-1], image[:, 3:])
-        return self.head(self.decoder(features))
+            features[-1] = self.attention(features[-1], image[:, 3:4])
+        if self.detail is None:
+            return self.head(self.decoder(features))
+        full, *smaller = self.detail(image[:, 4:5])
+        for level, extra in enumerate(smaller, start=1):
+            features[level] = features[level] + extra
+        return self.head(self.decoder(features) + full)

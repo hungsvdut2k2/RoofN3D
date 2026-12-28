@@ -31,8 +31,24 @@ def normalize_dsm(dsm: np.ndarray) -> np.ndarray:
     return (np.clip(scaled, 0, 1) * 2 - 1).astype(np.float32)[None]
 
 
+def relative_height(dsm: np.ndarray) -> np.ndarray:
+    """(H, W) heights in metres -> (1, H, W) height above the patch's 2nd percentile, in units of 10 m.
+
+    normalize_dsm cuts off everything above the 95th percentile, which flattens the highest roofs. Here
+    nothing is cut, so slopes and steps stay as they are.
+    """
+    valid = np.isfinite(dsm) & (dsm > -1000)
+    if not valid.any():
+        return np.zeros((1, *dsm.shape), np.float32)
+    low = np.percentile(dsm[valid], 2)
+    return ((np.where(valid, dsm, low) - low) / 10).astype(np.float32)[None]
+
+
 class Roof3DDataset(Dataset):
-    """One item: `image` (4, 512, 512) = R, G, B, height, plus `section` and `plane` numbers."""
+    """One item: `image` (5, 512, 512), plus `section` and `plane` numbers.
+
+    The image channels are R, G, B, height stretched to -1..1, and height in units of 10 m.
+    """
 
     def __init__(self, split_dir: str | Path, patches: Sequence[int]):
         self.split_dir = Path(split_dir)
@@ -50,7 +66,7 @@ class Roof3DDataset(Dataset):
         with np.load(self.split_dir / "ids" / f"{number}.npz") as ids:
             section, plane = ids["section"], ids["plane"]
         return {
-            "image": torch.from_numpy(np.concatenate([normalize_rgb(rgb), normalize_dsm(dsm)])),
+            "image": torch.from_numpy(np.concatenate([normalize_rgb(rgb), normalize_dsm(dsm), relative_height(dsm)])),
             "section": torch.from_numpy(section.astype(np.int64)),
             "plane": torch.from_numpy(plane.astype(np.int64)),
         }
