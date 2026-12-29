@@ -11,7 +11,7 @@
 # Is no machine available? Start one on the Colab web page and link it with scripts/colab_adopt.py.
 #
 # Run "colab drivemount -s roof3d" between start and train to connect Google Drive. The machine then takes
-# the dataset from there instead of downloading it from Zenodo, and keeps hourly copies of the results there.
+# the dataset from there instead of downloading it from Zenodo, and copies the results there after every epoch.
 #
 # Keep this computer awake and online while training runs: Colab ended an earlier machine within an hour
 # after this computer went to sleep. "save" collects results only while the machine still exists.

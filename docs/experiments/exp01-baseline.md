@@ -65,7 +65,7 @@ scripts/colab.sh stop
 `stop` matters: a rented machine uses units until it is stopped. While training runs, the results so far
 are copied to `runs/baseline-f1` every hour; the Mac must stay awake for this. If the Colab machine
 disappears, `start` a new one and give the same `train` command: it continues from the last copy.
-To keep hourly copies in Google Drive as well (folder `roof3d/runs/<name>`), run
+To keep a copy of every epoch in Google Drive as well (folder `roof3d/runs/<name>`), run
 `colab drivemount -s roof3d` between `start` and `train`, once per machine, and approve it in the browser.
 Colab asks for that approval again for every new machine, so nobody can connect Drive while you are away.
 A new machine with Drive connected continues from the newest copy. The Mac should still stay connected:

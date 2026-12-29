@@ -4,7 +4,7 @@ Every step that is already done is skipped, so the job can be started again afte
 The environment variables RUN_NAME and TRAIN_ARGS hold the run's name and options for roof3d.train.
 
 If Google Drive is connected (`colab drivemount -s roof3d`, before this job starts), the results are
-copied to the Drive folder roof3d/runs/<name> every hour, and a new machine continues from there.
+copied to the Drive folder roof3d/runs/<name> after every epoch, and a new machine continues from there.
 With the variable JOB, those Python arguments run instead of the training, for example
 "scripts/tune_decoding.py ..." or "-m pytest". The dataset is kept in roof3d/data, so that a new machine
 need not download and prepare it again.
@@ -190,8 +190,11 @@ def restore_from_drive(name: str) -> None:
 
 
 @contextmanager
-def copying_to_drive(name: str, seconds: float = 3600):
-    """Copy the results to Drive regularly and once more at the end, also after an error."""
+def copying_to_drive(name: str, seconds: float = 60):
+    """Copy the results to Drive after every epoch and once more at the end, also after an error.
+
+    An epoch has ended when last.pt is new; we look for that every `seconds`.
+    """
     if not DRIVE.is_dir():
         print("Drive is not connected: no copies are made there", flush=True)
         yield
@@ -208,9 +211,17 @@ def copying_to_drive(name: str, seconds: float = 3600):
         except OSError as error:  # for example a full Drive: training is worth more than the copy
             show(f"copy to Drive failed: {error}\n")
 
+    def newest() -> int:
+        folder = ROOT / "runs" / name
+        checkpoints = [path for path in (folder / "last.pt", *folder.glob("*/last.pt")) if path.exists()]
+        return max((path.stat().st_mtime_ns for path in checkpoints), default=0)
+
     def repeat() -> None:
+        copied = 0
         while not finished.wait(seconds):
-            copy()
+            if (latest := newest()) > copied:
+                copy()
+                copied = latest
 
     thread = threading.Thread(target=repeat, daemon=True)
     thread.start()

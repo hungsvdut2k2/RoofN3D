@@ -43,7 +43,10 @@ def test_run_is_copied_to_drive_while_training(job, tmp_path):
         time.sleep(0.5)
         assert epoch(job.drive_folder("test")) == 3
         write_run(tmp_path / "runs" / "test", 4)
-    assert epoch(job.drive_folder("test")) == 4  # the last copy is made at the end
+        time.sleep(0.5)
+        assert epoch(job.drive_folder("test")) == 4  # a new epoch is copied without waiting for the end
+        (tmp_path / "runs" / "test" / "log.jsonl").write_text("scored\n")
+    assert (job.drive_folder("test") / "log.jsonl").read_text() == "scored\n"  # the last copy is made at the end
     assert threading.active_count() == 1
 
 
