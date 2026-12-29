@@ -13,6 +13,7 @@ dependencies = [
     "tifffile",
     "torch>=2.4",
     "torchvision",
+    "transformers>=5.24",
 ]
 
 [dependency-groups]

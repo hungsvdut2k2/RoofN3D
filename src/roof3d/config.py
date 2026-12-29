@@ -8,6 +8,9 @@ class TrainConfig:
     data_dir: str = "data/ROOF3D"
     run_dir: str = "runs/baseline"
 
+    model: str = "unet"  # or "mask2former", see models/mask_former.py; it uses only zoom and queries from this group
+    queries: int = 300  # mask2former only: the most roofs it can find in one crop, planes and sections together
+
     # Model (PLANES4LOD2, Schuegraf et al. 2024)
     encoder: str = "efficientnet-b3"
     pretrained: bool = False  # True = the encoder starts from ImageNet weights; not in the papers

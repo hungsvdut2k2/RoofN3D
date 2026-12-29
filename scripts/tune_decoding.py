@@ -29,6 +29,8 @@ PLAIN = [(None, radius) for radius in (3, 6)]
 SOFT = [(threshold, radius) for threshold in (0.03, 0.05, 0.07, 0.1, 0.15, 0.2) for radius in (0, 1, 2, 3)]
 # For networks with extra outputs (training/ideas.py); their maps rise from 0 inside a roof to 1 on its edge.
 OWN = [("own", threshold, radius) for threshold in (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9) for radius in (0, 1, 2)]
+# For Mask2Former: (lowest score, share of a mask that must still be free), see paint in eval/masks.py.
+MASKS = [(lowest, free) for lowest in (0.05, 0.1, 0.2, 0.3, 0.5) for free in (0.3, 0.5, 0.7)]
 PLACES = ("all", "left", "right")
 
 
@@ -67,7 +69,17 @@ def score(prob_file: Path, truth_file: Path, task: str, setting: tuple) -> dict[
     """The metrics on the whole region and on both halves."""
     prob = np.load(prob_file).astype(np.float32)
     instances = split(prob, task, setting)
-    confidence = instance_scores(instances, 1 - prob[BACKGROUND])
+    return score_instances(instances, instance_scores(instances, 1 - prob[BACKGROUND]), truth_file, task)
+
+
+def score_masks(found_file: Path, truth_file: Path, task: str, setting: tuple) -> dict[str, dict]:
+    """The same for a network that finds masks itself (Mask2Former)."""
+    from roof3d.eval.masks import paint  # needs `transformers`, which the other networks do not
+
+    return score_instances(*paint(json.loads(found_file.read_text()), task, DEV_REGION.shape, *setting), truth_file, task)
+
+
+def score_instances(instances: np.ndarray, confidence: dict[int, float], truth_file: Path, task: str) -> dict[str, dict]:
     masks = encode_instances(instances)
     scores = [confidence[number] for number in masks]
     truth = json.loads(truth_file.read_text())[task]

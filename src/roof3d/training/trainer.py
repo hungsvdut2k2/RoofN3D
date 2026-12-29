@@ -32,7 +32,7 @@ class Trainer:
         self.device = device or pick_device()
         self.model = model.to(self.device)
         self.loss = RoofLoss(config.topo_loss).to(self.device)
-        self.optimizer = torch.optim.AdamW(model.parameters(), config.lr, weight_decay=config.weight_decay)
+        self.optimizer = torch.optim.AdamW(self.parameter_groups(), config.lr, weight_decay=config.weight_decay)
         self.epoch = 0  # finished epochs
         self.best_score = float("-inf")  # highest dev_F1
         self.best_epoch = 0
@@ -45,17 +45,25 @@ class Trainer:
             self.amp_dtype = torch.bfloat16 if modern else torch.float16
         self.scaler = torch.amp.GradScaler(enabled=self.amp_dtype == torch.float16)
 
+    def parameter_groups(self) -> list:
+        """What the optimiser trains. A group with a "scale" learns with that share of the learning rate."""
+        return list(self.model.parameters())
+
+    def forward_loss(self, image: torch.Tensor, label: torch.Tensor, ids: torch.Tensor | None) -> tuple:
+        output = self.model(image)
+        scores, extra = output[:, : len(CLASS_NAMES)], output[:, len(CLASS_NAMES) :]
+        loss = self.loss(scores, label)
+        if ids is not None and self.config.idea != "none":
+            loss = loss + extra_loss(self.config.idea, scores, extra, label, ids, self.config.zoom)
+        return loss, output
+
     def compute_loss(
         self, image: torch.Tensor, label: torch.Tensor, ids: torch.Tensor | None = None
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """The loss and the network's output. The loss of config.idea is included only if `ids` are given."""
         amp = torch.autocast("cuda", self.amp_dtype) if self.amp_dtype else contextlib.nullcontext()
         with amp:
-            output = self.model(image)
-            scores, extra = output[:, : len(CLASS_NAMES)], output[:, len(CLASS_NAMES) :]
-            loss = self.loss(scores, label)
-            if ids is not None and self.config.idea != "none":
-                loss = loss + extra_loss(self.config.idea, scores, extra, label, ids, self.config.zoom)
+            loss, output = self.forward_loss(image, label, ids)
         if not torch.isfinite(loss):
             # Keep the evidence: with these weights and images the failure can be repeated and examined.
             evidence = Path(self.config.run_dir) / "failed.pt"
@@ -91,7 +99,7 @@ class Trainer:
         self.model.train()
         rate = self.learning_rate()
         for group in self.optimizer.param_groups:
-            group["lr"] = rate
+            group["lr"] = rate * group.get("scale", 1)
         total = torch.zeros((), device=self.device)
         norms = []
         steps = self.config.grad_accum_steps

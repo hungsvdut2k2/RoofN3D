@@ -48,8 +48,14 @@ def main() -> None:
     train_loader = DataLoader(Roof3DDataset(split_dir, patches), shuffle=True, drop_last=True, **options)
     dev_loader = DataLoader(Roof3DDataset(split_dir, DEV_REGION.patches), **options)
 
-    model = (config.encoder, config.use_dsm, config.pretrained, config.height_detail, OUTPUTS[config.idea])
-    trainer = Trainer(RoofUnet(*model), config)
+    if config.model == "mask2former":
+        from roof3d.models.mask_former import RoofMaskFormer  # needs `transformers`, which the U-Net does not
+        from roof3d.training.mask_trainer import MaskTrainer
+
+        trainer = MaskTrainer(RoofMaskFormer(config.queries), config)
+    else:
+        model = (config.encoder, config.use_dsm, config.pretrained, config.height_detail, OUTPUTS[config.idea])
+        trainer = Trainer(RoofUnet(*model), config)
     checkpoint = Path(config.run_dir) / "last.pt"
     if checkpoint.exists():
         trainer.load(checkpoint)

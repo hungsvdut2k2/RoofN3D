@@ -112,9 +112,7 @@ def dataset_folder() -> Path:
 
 def prepared_on_drive() -> Path:
     """The prepared files. The name depends on the code that makes them, so changed code never gets old files."""
-    code = b"".join(
-        (CODE / "src/roof3d/data" / f"{name}.py").read_bytes() for name in ("prepare", "annotations", "tiles")
-    )
+    code = b"".join((CODE / "src/roof3d/data" / f"{name}.py").read_bytes() for name in ("prepare", "annotations", "tiles"))
     return dataset_folder() / f"prepared-{hashlib.md5(code).hexdigest()[:8]}.tar"
 
 
@@ -169,6 +167,11 @@ def copy_run(source: Path, target: Path) -> None:
             shutil.copyfile(source / name, target / name)
 
 
+def runs_inside(folder: Path) -> list[str]:
+    """A comparison such as runs/ideas has a folder for each of its runs."""
+    return sorted(checkpoint.parent.name for checkpoint in folder.glob("*/last.pt"))
+
+
 def finished_epochs(run_dir: Path) -> int:
     import torch  # here, because only this function needs it
 
@@ -177,7 +180,9 @@ def finished_epochs(run_dir: Path) -> int:
 
 
 def restore_from_drive(name: str) -> None:
-    """Continue from the copy on Drive if it is newer than what this machine has."""
+    """Continue from the copy on Drive if it is newer than what this machine has. Also the runs inside this one."""
+    for inner in runs_inside(drive_folder(name)):
+        restore_from_drive(f"{name}/{inner}")
     on_drive, on_machine = drive_folder(name), ROOT / "runs" / name
     if finished_epochs(on_drive) > finished_epochs(on_machine):
         copy_run(on_drive, on_machine)
@@ -196,6 +201,8 @@ def copying_to_drive(name: str, seconds: float = 3600):
     def copy() -> None:
         try:
             copy_run(ROOT / "runs" / name, drive_folder(name))
+            for inner in runs_inside(ROOT / "runs" / name):
+                copy_run(ROOT / "runs" / name / inner, drive_folder(f"{name}/{inner}"))
             free = shutil.disk_usage(DRIVE).free / 1e9
             show(f"copied the results to Drive ({free:.1f} GB free)\n")
         except OSError as error:  # for example a full Drive: training is worth more than the copy

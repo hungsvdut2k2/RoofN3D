@@ -47,6 +47,28 @@ of the same length (for 16 epochs the control mean, .164).
 `python scripts/check_masks.py`. Pass when: no training crop has more roofs than queries; perfect answers score far above our best model (.236);
 at least 95 % of the roofs of 8 memorised crops are found.
 
+### What the checks said (29 December, before any training run)
+
+| Check | Result | Passed? |
+|---|---|---|
+| Roofs per training crop (878 crops) | median 39, at most 189; the limit is 300 | yes |
+| Perfect answers, F1 | planes .985, sections .939 | yes |
+| Roofs found in 8 memorised crops | 91.3 % after 400 steps, 92.4 % after 1000 | **no**, 95 % was asked |
+
+The last check was extended after it failed, to show which roofs are missed. "Limit" is the share that would be found if the true mask itself
+were drawn on the network's grid, which has one cell per 4 x 4 enlarged (2 x 2 original) pixels.
+
+| Size of the roof in original pixels | Roofs | Found | Limit |
+|---|---|---|---|
+| below 16 | 28 | 50 % | 21 % |
+| 16 to 64 | 39 | 74 % | 67 % |
+| 64 to 256 | 106 | 98 % | 96 % |
+| 256 and more | 170 | 100 % | 100 % |
+
+So nearly all misses are tiny roofs, which the coarse grid can hardly draw. No sign of an error in the code was found, and 95 % was out of reach
+because of the grid. **We start the runs although this check did not pass.** The rule for judging stays as it was. The weakness is real, and it counts
+against Mask2Former in the scores.
+
 ## Results
 
 Not yet run.

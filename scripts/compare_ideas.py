@@ -4,8 +4,9 @@
 
 A run's name is <what>-<seed>: control, random (random start instead of ImageNet weights) or an idea from
 training/ideas.py. With "full-" in front (full-control-42) it trains on all patches for 35 epochs, see
-docs/experiments/exp03-distance-full.md. Runs train one after another (--at-once 2 if the GPU has room for two) and are scored
-while the next one trains. The settings and the rule for judging are in docs/experiments/exp02-ideas.md.
+docs/experiments/exp03-distance-full.md. With "long-" in front it trains on the quarter for 48 epochs instead of 16.
+"mask2former" is another network, see docs/experiments/exp04-mask2former.md.
+Runs train one after another (--at-once 2 if the GPU has room for two) and are scored while the next one trains. The settings and the rule for judging are in docs/experiments/exp02-ideas.md.
 Runs that are already in metrics.json are skipped. To see them in Weights & Biases, run this at the same time:
 
     uv run python -m roof3d.track runs/ideas/control-42 runs/ideas/control-7 runs/ideas/cldice-42 --follow roof3d
@@ -27,18 +28,25 @@ import torch
 from roof3d.data.tiles import DEV_REGION
 from roof3d.evaluate import load_model, predict_region
 from roof3d.training.ideas import OUTPUTS, edge_evidence
+from roof3d.training.trainer import pick_device
 from roof3d.zoom import class_probabilities
-from tune_decoding import OWN, SOFT, TASKS, score, summarise
+from tune_decoding import MASKS, OWN, SOFT, TASKS, score, score_masks, summarise
 
 SHORT = "--quarter --zoom 2 --height-detail --epochs 16 --lr-drop-after 12 --score-from 16".split()
 # As many epochs as the best model so far. The patience is as long as the training: no run may stop early.
 FULL = "--zoom 2 --height-detail --epochs 35 --lr-drop-after 29 --patience 35".split()
 
+# Three times as long as SHORT, with the drop at the same share of the training.
+LONG = "--quarter --zoom 2 --height-detail --epochs 48 --lr-drop-after 36 --score-from 48 --patience 48".split()
+# Learning rate, weight decay and clipping of the Mask2Former paper. It is not scored while it trains.
+MASK2FORMER = "--model mask2former --lr 1e-4 --weight-decay 0.05 --grad-clip 0.01 --score-from 1000".split()
+
 
 def options(name: str, quick: bool) -> list[str]:
-    common = FULL if name.startswith("full-") else SHORT
-    what, seed = name.removeprefix("full-").rsplit("-", 1)
-    special = {"control": ["--pretrained"], "random": []}
+    length = next((word for word in ("full-", "long-") if name.startswith(word)), "")
+    common = {"full-": FULL, "long-": LONG, "": SHORT}[length]
+    what, seed = name.removeprefix(length).rsplit("-", 1)
+    special = {"control": ["--pretrained"], "random": [], "mask2former": MASK2FORMER}
     changed = ["--epochs", "1"] if quick else []
     return [*common, *changed, "--seed", seed, *special.get(what, ["--pretrained", "--idea", what])]
 
@@ -75,13 +83,34 @@ def predict(run: Path, data_dir: Path) -> tuple[Path, str]:
     return file, idea
 
 
+def predict_masks(run: Path, data_dir: Path) -> Path:
+    """All masks that Mask2Former finds in the dev region after the last epoch."""
+    from roof3d.eval.masks import find_roofs  # needs `transformers`, which the other networks do not
+    from roof3d.models.mask_former import RoofMaskFormer
+
+    checkpoint = torch.load(run / "last.pt", map_location="cpu", weights_only=True)
+    model = RoofMaskFormer(checkpoint["config"]["queries"])
+    model.load_state_dict(checkpoint["model"])
+    model.to(pick_device()).eval()
+    file = run / "dev.json"
+    file.write_text(json.dumps(find_roofs(model, data_dir / "train", DEV_REGION, checkpoint["config"]["zoom"])))
+    return file
+
+
 def judge(run: Path, data_dir: Path, pool: ProcessPoolExecutor) -> dict:
-    """The shared way of splitting roofs for every run; the idea's own way too, if it has one."""
-    file, idea = predict(run, data_dir)
+    """The shared way of splitting roofs for every run; the idea's own way too, if it has one.
+
+    Mask2Former has only its own way, because it draws no lines. The scoring after it is the same.
+    """
+    if json.loads((run / "config.json").read_text())["model"] == "mask2former":
+        file, ways = predict_masks(run, data_dir), {"own": (score_masks, MASKS)}
+    else:
+        file, idea = predict(run, data_dir)
+        ways = {"shared": (score, SOFT), **({"own": (score, OWN)} if OUTPUTS[idea] else {})}
     truth = data_dir / "train" / "region_truth.json"
     result = {}
-    for way, settings in {"shared": SOFT, **({"own": OWN} if OUTPUTS[idea] else {})}.items():
-        jobs = {(task, s): pool.submit(score, file, truth, task, s) for task in TASKS for s in settings}
+    for way, (scorer, settings) in ways.items():
+        jobs = {(task, s): pool.submit(scorer, file, truth, task, s) for task in TASKS for s in settings}
         best = {task: summarise({s: jobs[task, s].result() for s in settings}) for task in TASKS}
         result[way] = {key: sum(best[task][key] for task in TASKS) / 2 for key in ("honest_F1", "F1")} | best
     return result

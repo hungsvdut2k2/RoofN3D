@@ -171,3 +171,15 @@ def test_a_broken_download_continues(machine, monkeypatch):
     monkeypatch.setattr(machine, "run", curl)
     machine.download()
     assert machine.ARCHIVE.read_bytes() == good
+
+
+def test_the_runs_of_a_comparison_are_copied_and_continued_too(job, tmp_path):
+    (tmp_path / "drive" / "MyDrive").mkdir(parents=True)
+    run = tmp_path / "runs" / "ideas" / "long-control-42"
+    write_run(run, 20)
+    with job.copying_to_drive("ideas"):
+        pass
+    assert epoch(job.drive_folder("ideas/long-control-42")) == 20
+    write_run(run, 5)  # another machine, which is behind
+    job.restore_from_drive("ideas")
+    assert epoch(run) == 20
