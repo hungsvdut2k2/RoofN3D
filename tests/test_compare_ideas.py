@@ -15,7 +15,7 @@ def config(name: str, monkeypatch):
     return parse_config()
 
 
-@pytest.mark.parametrize("prefix, quarter, epochs", [("", True, 16), ("long-", True, 48), ("full-", False, 35)])
+@pytest.mark.parametrize("prefix, quarter, epochs", [("", True, 16), ("long-", True, 48), ("full-", False, 35), ("all-", False, 16)])
 def test_an_idea_differs_from_its_control_only_in_the_idea(prefix, quarter, epochs, monkeypatch):
     control, idea = (vars(config(f"{prefix}{what}-7", monkeypatch)) for what in ("control", "distance"))
     assert {key for key in control if control[key] != idea[key]} == {"idea"}

@@ -4,7 +4,8 @@
 
 A run's name is <what>-<seed>: control, random (random start instead of ImageNet weights) or an idea from
 training/ideas.py. With "full-" in front (full-control-42) it trains on all patches for 35 epochs, see
-docs/experiments/exp03-distance-full.md. With "long-" in front it trains on the quarter for 48 epochs instead of 16.
+docs/experiments/exp03-distance-full.md. With "long-" in front it trains on the quarter for 48 epochs instead of 16,
+and with "all-" on all patches for 16 epochs.
 "mask2former" is another network, see docs/experiments/exp04-mask2former.md.
 Runs train one after another (--at-once 2 if the GPU has room for two) and are scored while the next one trains. The settings and the rule for judging are in docs/experiments/exp02-ideas.md.
 Runs that are already in metrics.json are skipped. To see them in Weights & Biases, run this at the same time:
@@ -36,6 +37,9 @@ SHORT = "--quarter --zoom 2 --height-detail --epochs 16 --lr-drop-after 12 --sco
 # As many epochs as the best model so far. The patience is as long as the training: no run may stop early.
 FULL = "--zoom 2 --height-detail --epochs 35 --lr-drop-after 29 --patience 35".split()
 
+# As SHORT, but on all patches: 3.7 times as many steps.
+ALL = [option for option in SHORT if option != "--quarter"]
+
 # Three times as long as SHORT, with the drop at the same share of the training.
 LONG = "--quarter --zoom 2 --height-detail --epochs 48 --lr-drop-after 36 --score-from 48 --patience 48".split()
 # Learning rate, weight decay and clipping of the Mask2Former paper. It is not scored while it trains.
@@ -43,8 +47,8 @@ MASK2FORMER = "--model mask2former --lr 1e-4 --weight-decay 0.05 --grad-clip 0.0
 
 
 def options(name: str, quick: bool) -> list[str]:
-    length = next((word for word in ("full-", "long-") if name.startswith(word)), "")
-    common = {"full-": FULL, "long-": LONG, "": SHORT}[length]
+    length = next((word for word in ("full-", "long-", "all-") if name.startswith(word)), "")
+    common = {"full-": FULL, "long-": LONG, "all-": ALL, "": SHORT}[length]
     what, seed = name.removeprefix(length).rsplit("-", 1)
     special = {"control": ["--pretrained"], "random": [], "mask2former": MASK2FORMER}
     changed = ["--epochs", "1"] if quick else []
