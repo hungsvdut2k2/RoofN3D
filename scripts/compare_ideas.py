@@ -33,7 +33,7 @@ from roof3d.training.trainer import pick_device
 from roof3d.zoom import class_probabilities
 from tune_decoding import MASKS, OWN, SOFT, TASKS, score, score_masks, summarise
 
-SHORT = "--quarter --zoom 2 --height-detail --epochs 16 --lr-drop-after 12 --score-from 16".split()
+SHORT = "--quarter --zoom 2 --height-detail --epochs 16 --lr-drop-after 12".split()
 # As many epochs as the best model so far. The patience is as long as the training: no run may stop early.
 FULL = "--zoom 2 --height-detail --epochs 35 --lr-drop-after 29 --patience 35".split()
 
@@ -41,9 +41,9 @@ FULL = "--zoom 2 --height-detail --epochs 35 --lr-drop-after 29 --patience 35".s
 ALL = [option for option in SHORT if option != "--quarter"]
 
 # Three times as long as SHORT, with the drop at the same share of the training.
-LONG = "--quarter --zoom 2 --height-detail --epochs 48 --lr-drop-after 36 --score-from 48 --patience 48".split()
-# Learning rate, weight decay and clipping of the Mask2Former paper. It is not scored while it trains.
-MASK2FORMER = "--model mask2former --lr 1e-4 --weight-decay 0.05 --grad-clip 0.01 --score-from 1000".split()
+LONG = "--quarter --zoom 2 --height-detail --epochs 48 --lr-drop-after 36 --patience 48".split()
+# Learning rate, weight decay and clipping of the Mask2Former paper.
+MASK2FORMER = "--model mask2former --lr 1e-4 --weight-decay 0.05 --grad-clip 0.01".split()
 
 
 def options(name: str, quick: bool) -> list[str]:
@@ -65,7 +65,7 @@ def train(name: str, out: Path, data_dir: Path, quick: bool) -> None:
             log.write(line)
             log.flush()
             if line.startswith("{'epoch'") or "Error" in line:
-                print(name, line[:150].rstrip(), flush=True)
+                print(name, line[:300].rstrip(), flush=True)
         if process.wait():
             raise RuntimeError(f"{name} failed; see {name}.log")
 
@@ -95,9 +95,11 @@ def predict_masks(run: Path, data_dir: Path) -> Path:
     checkpoint = torch.load(run / "last.pt", map_location="cpu", weights_only=True)
     model = RoofMaskFormer(checkpoint["config"]["queries"])
     model.load_state_dict(checkpoint["model"])
-    model.to(pick_device()).eval()
-    file = run / "dev.json"
-    file.write_text(json.dumps(find_roofs(model, data_dir / "train", DEV_REGION, checkpoint["config"]["zoom"])))
+    device = pick_device()
+    model.to(device).eval()
+    file, zoom = run / "dev.json", checkpoint["config"]["zoom"]
+    found = find_roofs(lambda crops, ids: model(crops), device, data_dir / "train", DEV_REGION, zoom)
+    file.write_text(json.dumps(found))
     return file
 
 

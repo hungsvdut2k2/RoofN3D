@@ -171,5 +171,5 @@ def test_final_scoring_uses_the_zoom_of_the_checkpoint_and_the_same_truth(places
     one = evaluation.predict_region(model, data / "train", region)
     two = evaluation.predict_region(model, data / "train", region, 2)
     assert one.shape == two.shape == (4, 512, 512) and not np.allclose(one, two)
-    iou = evaluation.pixel_iou(two, data / "train", region)
+    iou = evaluation.pixel_iou(two.argmax(0), data / "train", region)
     assert iou == pytest.approx(zoomed["dev_pixel_iou"], abs=1e-3, nan_ok=True)

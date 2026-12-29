@@ -27,4 +27,5 @@ def test_mask2former_trains_as_long_as_its_control_on_the_same_data(monkeypatch)
     control, other = (vars(config(f"long-{what}-7", monkeypatch)) for what in ("control", "mask2former"))
     assert other["model"] == "mask2former"
     assert all(control[key] == other[key] for key in ("quarter", "zoom", "epochs", "lr_drop_after", "batch_size", "seed"))
-    assert other["score_from"] > other["epochs"]
+    assert control["score_from"] == other["score_from"] == 1  # every epoch is scored
+    assert other["patience"] >= other["epochs"]

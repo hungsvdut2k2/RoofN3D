@@ -29,6 +29,10 @@ from roof3d.zoom import class_probabilities, predict
 
 PAPER_RADIUS = 6  # how far the 2024 paper thickens separation lines, in pixels
 RADII = (0, 1, 2, 3, PAPER_RADIUS)
+TASKS = ("plane", "section")
+# Lowest score and free share for eval/masks.py paint, the same after every epoch. It was the best of 15 settings
+# for the first run (mask2former-42), so these scores are a little optimistic; decisions use the honest F1.
+MASK_SETTING = (0.05, 0.5)
 WORKERS = 6  # scorings that run at the same time; each needs about 0.5 GB of memory
 
 
@@ -67,15 +71,25 @@ def predict_region(
 def score(prob: np.ndarray, truth: list[dict], task: str, radius: int) -> dict[str, float]:
     instances = split_instances(prob.argmax(0), task, radius)
     # The papers do not say how predictions are ranked; we use the mean probability of "not background".
-    confidence = instance_scores(instances, 1 - prob[BACKGROUND])
+    return score_instances(instances, instance_scores(instances, 1 - prob[BACKGROUND]), truth)
+
+
+def score_instances(instances: np.ndarray, confidence: dict[int, float], truth: list[dict]) -> dict[str, float]:
     masks = encode_instances(instances)
     metrics = instance_metrics(list(masks.values()), [confidence[i] for i in masks], truth)
     return {**metrics, "predicted": len(masks), "true": len(truth)}
 
 
-def pixel_iou(prob: np.ndarray, split_dir: Path, region: Region) -> dict[str, float]:
-    """IoU per class. Pixels in overlapping patches are counted once per patch."""
-    classes = prob.argmax(0)
+def score_masks(found: list[dict], truth: list[dict], task: str) -> tuple[dict[str, float], np.ndarray]:
+    """The same for the masks of Mask2Former, and the map of roof numbers."""
+    from roof3d.eval.masks import paint  # needs `transformers`, which the other networks do not
+
+    instances, confidence = paint(found, task, DEV_REGION.shape, *MASK_SETTING)
+    return score_instances(instances, confidence, truth), instances
+
+
+def pixel_iou(classes: np.ndarray, split_dir: Path, region: Region) -> dict[str, float]:
+    """IoU per class, from a map (H, W) of class numbers. Pixels in overlapping patches count once per patch."""
     table = np.zeros((len(CLASS_NAMES),) * 2, np.int64)
     for number, item in zip(region.patches, Roof3DDataset(split_dir, region.patches), strict=True):
         labels = make_labels(item["section"][None], item["plane"][None])[0].numpy()
@@ -92,12 +106,30 @@ def score_dev(patches: list[np.ndarray], split_dir: Path, pool: Executor) -> dic
     """
     prob = stitch_mean(DEV_REGION, dict(zip(DEV_REGION.patches, patches, strict=True)))
     truth = json.loads((split_dir / "region_truth.json").read_text())
-    tasks = ("plane", "section")
-    jobs = {task: pool.submit(score, prob, truth[task], task, PAPER_RADIUS) for task in tasks}
-    iou = pixel_iou(prob, split_dir, DEV_REGION)
-    scores = {f"dev_{task}_{name}": jobs[task].result()[name] for task in tasks for name in ("AP", "AR", "F1")}
-    scores |= {f"dev_IoU_{name.replace(' ', '_')}": value for name, value in iou.items()}
-    return {"dev_F1": sum(scores[f"dev_{task}_F1"] for task in tasks) / 2, **scores}
+    jobs = {task: pool.submit(score, prob, truth[task], task, PAPER_RADIUS) for task in TASKS}
+    iou = pixel_iou(prob.argmax(0), split_dir, DEV_REGION)
+    return epoch_scores({task: job.result() for task, job in jobs.items()}, iou)
+
+
+def score_dev_masks(found: list[dict], split_dir: Path, pool: Executor) -> dict[str, float]:
+    """The same scores for Mask2Former, from all masks it finds in the dev region.
+
+    It draws no lines. For the IoU they are drawn around its roofs, as they are around the true roofs.
+    """
+    truth = json.loads((split_dir / "region_truth.json").read_text())
+    jobs = {task: pool.submit(score_masks, found, truth[task], task) for task in TASKS}
+    results = {task: job.result() for task, job in jobs.items()}
+    planes, sections = (torch.from_numpy(results[task][1])[None] for task in TASKS)
+    iou = pixel_iou(make_labels(sections, planes)[0].numpy(), split_dir, DEV_REGION)
+    return epoch_scores({task: metrics for task, (metrics, _) in results.items()}, iou)
+
+
+def epoch_scores(metrics: dict[str, dict], iou: dict[str, float]) -> dict[str, float]:
+    """One flat row for the log: every metric for planes, for sections and their mean, then the IoU per class."""
+    names = ("F1", "AP", "AP50", "AP75", "AR")
+    scores = {f"dev_{name}": sum(metrics[task][name] for task in TASKS) / 2 for name in names}
+    scores |= {f"dev_{task}_{name}": metrics[task][name] for task in TASKS for name in names}
+    return scores | {f"dev_IoU_{name.replace(' ', '_')}": value for name, value in iou.items()}
 
 
 def draw(prob: np.ndarray, split_dir: Path, region: Region, radius: int, path: Path) -> None:
@@ -135,7 +167,7 @@ def evaluate(run_dir: Path, data_dir: Path, test: bool = False) -> dict:
 
     results = {"epoch": checkpoint["epoch"]}
     for name, place in places.items():
-        results[f"{name}_pixel_iou"] = pixel_iou(prob[name], *place)
+        results[f"{name}_pixel_iou"] = pixel_iou(prob[name].argmax(0), *place)
     # "spawn" starts clean processes; copying one that already uses the GPU can hang.
     with ProcessPoolExecutor(WORKERS, multiprocessing.get_context("spawn")) as pool:
         jobs = {

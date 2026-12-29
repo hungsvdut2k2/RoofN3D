@@ -1,6 +1,6 @@
 """From masks found in many overlapping crops to one map of roofs for a whole region (for Mask2Former)."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import numpy as np
@@ -10,8 +10,8 @@ from pycocotools import mask as coco_mask
 from roof3d.data.dataset import Roof3DDataset
 from roof3d.data.tiles import PATCH, STEP, Region
 from roof3d.eval.postprocess import drop_small_sections
-from roof3d.models.mask_former import TASKS, RoofMaskFormer, answers
-from roof3d.zoom import enlarge_image
+from roof3d.models.mask_former import TASKS, answers
+from roof3d.zoom import enlarge_ids, enlarge_image
 
 LOWEST_SCORE = 0.05
 
@@ -54,9 +54,13 @@ def describe(masks: np.ndarray, scores: np.ndarray, task: str, top: int, left: i
 
 
 @torch.no_grad()
-def find_roofs(model: RoofMaskFormer, split_dir: Path, region: Region, zoom: int) -> list[dict]:
-    """Everything the network finds in a region, crop by crop. The same roof is usually found several times."""
-    device, size = next(model.parameters()).device, PATCH // zoom
+def find_roofs(network: Callable, device: torch.device, split_dir: Path, region: Region, zoom: int) -> list[dict]:
+    """Everything the network finds in a region, crop by crop. The same roof is usually found several times.
+
+    `network` gets a batch of crops and their true roofs (`ids` as in training) and returns the model's output.
+    Only the dev loss needs the true roofs.
+    """
+    size = PATCH // zoom
     by_patch: dict[int, list] = {}
     for patch, top, left in crops(region, zoom):
         by_patch.setdefault(patch, []).append((top, left))
@@ -64,8 +68,10 @@ def find_roofs(model: RoofMaskFormer, split_dir: Path, region: Region, zoom: int
     for (patch, places), item in zip(by_patch.items(), Roof3DDataset(split_dir, list(by_patch)), strict=True):
         large = enlarge_image(item["image"][None].to(device), zoom)[0]
         batch = torch.stack([large[:, zoom * y : zoom * y + PATCH, zoom * x : zoom * x + PATCH] for y, x in places])
+        true = torch.stack([item[task] for task in TASKS]).to(device)
+        ids = torch.stack([enlarge_ids(true[:, y : y + size, x : x + size], zoom) for y, x in places])
         with torch.autocast("cuda", torch.bfloat16, enabled=device.type == "cuda"):
-            output = model(batch)
+            output = network(batch, ids)
         rows, cols = region.window(patch)
         for (top, left), result in zip(places, answers(output, size), strict=True):
             for task, (masks, scores) in zip(TASKS, result, strict=True):

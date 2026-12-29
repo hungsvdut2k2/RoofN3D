@@ -1,16 +1,25 @@
 """Mask2Former: targets, merging of crops, and one training step. Needs `transformers` and downloads its weights."""
 
+import json
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
+
 import numpy as np
 import pytest
 import torch
+from test_evaluate import write_split
+from torch.utils.data import DataLoader
 
 pytest.importorskip("transformers")
 
+from roof3d import evaluate as evaluation
 from roof3d.config import TrainConfig
+from roof3d.data.dataset import Roof3DDataset
 from roof3d.data.labels import IGNORE
 from roof3d.data.tiles import DEV_REGION, Region
 from roof3d.eval.masks import crops, describe, paint
 from roof3d.models.mask_former import RoofMaskFormer, answers, roof_targets
+from roof3d.training import mask_trainer
 from roof3d.training.mask_trainer import MaskTrainer
 
 REGION = Region(0, 1, 1)  # one patch of 512 x 512
@@ -78,3 +87,34 @@ def test_one_training_step_and_the_answers(tmp_path):
     assert trained == {id(weight) for weight in model.parameters()}
     (masks, scores), _ = answers(output, 64)[0]
     assert masks.shape == (120, 64, 64) and scores.shape == (120,)
+
+
+@pytest.fixture
+def split_dir(tmp_path, monkeypatch):
+    """A dev region of one patch with one house."""
+    monkeypatch.setattr(evaluation, "DEV_REGION", REGION)
+    monkeypatch.setattr(mask_trainer, "DEV_REGION", REGION)
+    write_split(tmp_path / "train")
+    return tmp_path / "train"
+
+
+def test_scores_of_perfect_masks(split_dir):
+    house = np.load(split_dir / "ids" / "0.npz")["plane"][None].astype(bool)
+    found = [record for task in ("plane", "section") for record in describe(house, np.ones(1), task, 0, 0, REGION)]
+    with ProcessPoolExecutor(2) as pool:
+        right = evaluation.score_dev_masks(found, split_dir, pool)
+        nothing = evaluation.score_dev_masks([], split_dir, pool)
+    assert right["dev_F1"] == right["dev_plane_AP"] == right["dev_section_AR"] == pytest.approx(1)
+    assert right["dev_IoU_background"] == right["dev_IoU_segment"] == 1
+    assert nothing["dev_F1"] == nothing["dev_IoU_segment"] == 0
+
+
+def test_every_epoch_is_logged_with_all_scores(split_dir, tmp_path):
+    config = TrainConfig(run_dir=str(tmp_path / "run"), model="mask2former", zoom=2, epochs=1, grad_clip=0.01)
+    loader = DataLoader(Roof3DDataset(split_dir, [0]))
+    with ProcessPoolExecutor(2) as pool:
+        score = partial(evaluation.score_dev_masks, split_dir=split_dir, pool=pool)
+        MaskTrainer(RoofMaskFormer(120), config).fit(loader, loader, score)
+    (row,) = map(json.loads, (tmp_path / "run" / "log.jsonl").read_text().splitlines())
+    wanted = {f"dev_{group}{metric}" for group in ("", "plane_", "section_") for metric in ("F1", "AP", "AR")}
+    assert row["dev_loss"] > 0 and wanted | {"dev_IoU_segment"} <= row.keys()

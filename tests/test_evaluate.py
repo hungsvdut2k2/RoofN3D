@@ -74,8 +74,9 @@ def test_scores_of_an_epoch(places):
         nothing = evaluation.score_dev(
             [np.stack([np.ones((512, 512), np.float32)] + [house * 0.0] * 3)], data / "train", pool
         )
-    names = {f"dev_{task}_{metric}" for task in ("plane", "section") for metric in ("AP", "AR", "F1")}
-    names |= {"dev_IoU_background", "dev_IoU_segment", "dev_IoU_plane_line", "dev_IoU_section_line", "dev_F1"}
+    groups = ("", "plane_", "section_")  # "" is the mean of planes and sections
+    names = {f"dev_{group}{metric}" for group in groups for metric in ("F1", "AP", "AP50", "AP75", "AR")}
+    names |= {"dev_IoU_background", "dev_IoU_segment", "dev_IoU_plane_line", "dev_IoU_section_line"}
     assert right.keys() == nothing.keys() == names
     assert right["dev_F1"] == (right["dev_plane_F1"] + right["dev_section_F1"]) / 2 > 0.7
     assert right["dev_IoU_segment"] > 0.9
