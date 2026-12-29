@@ -9,8 +9,8 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 from transformers import Mask2FormerForUniversalSegmentation
-from transformers.models.mask2former.modeling_mask2former import Mask2FormerLoss
 
+from roof3d.models.faster import FasterLoss, use_faster_attention
 from roof3d.models.unet import HeightDetail
 
 WEIGHTS = "facebook/mask2former-swin-tiny-coco-instance"  # learned to find 80 kinds of objects in photos
@@ -56,7 +56,8 @@ class RoofMaskFormer(nn.Module):
         net.config.num_queries = queries
         net.config.num_labels = len(TASKS)
         net.class_predictor = nn.Linear(net.config.hidden_dim, len(TASKS) + 1)
-        net.criterion = Mask2FormerLoss(net.config, net.weight_dict)
+        net.criterion = FasterLoss(net.config, net.weight_dict)
+        use_faster_attention(net)
 
     def forward(self, image: torch.Tensor):
         rgb = ((image[:, :3] + 1) / 2 - self.mean) / self.std
@@ -93,7 +94,7 @@ def roof_targets(ids: torch.Tensor) -> tuple[list[torch.Tensor], list[torch.Tens
             found = found[(found > 0) & (pixels >= CELL**2)]
             parts.append(numbers[None] == found[:, None, None])
             kinds.append(torch.full_like(found, task))
-        masks.append(torch.cat(parts).float())
+        masks.append(torch.cat(parts))
         classes.append(torch.cat(kinds))
     return masks, classes
 
