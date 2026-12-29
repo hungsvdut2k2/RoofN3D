@@ -91,5 +91,12 @@ This run was not scored after every epoch. Only its training loss exists: 42.0 (
 
 After this result we started one training on all patches (`all-mask2former-42`, 16 epochs) without waiting for the 48-epoch runs. This is a
 departure from the rule. This run is scored on the dev region after every epoch. No final result yet.
-The first machine ended after epoch 3; the training continues from the saved epoch on a new one. A backup copy runs on a T4 with 16-bit floats and
-2 x 4 crops per step instead of 8, so its loss is divided by the roofs in 4 crops, and its numbers can differ a little.
+The first machine (an L4) ended after epoch 3 and is not continued. The training that counts runs from epoch 1 on a T4 of Kaggle, as the job
+`roof3d-full-mask2former`. It uses 16-bit floats and 2 x 4 crops per step instead of 8, so its loss is divided by the roofs in 4 crops, and its
+numbers can differ a little from an L4 run.
+
+Command: `python scripts/kaggle_run.py full-mask2former "all-mask2former-42 '--extra=--batch-size 4 --grad-accum-steps 2'"`
+
+**To continue this work:** when the job has ended, `uvx kaggle kernels output <user>/roof3d-full-mask2former -p runs/kaggle/full-mask2former` gets the
+model (`last.pt`), the scores of every epoch (`log.jsonl`) and the final scores (`metrics.json`). The job is private, so its owner must share it.
+Still to do: compare the final honest F1 with the U-Net trained on all data (.229 and .234), then finish the two 48-epoch runs and apply the rule.
