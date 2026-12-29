@@ -176,6 +176,17 @@ What happened to each true roof:
 | Seen as ground | 11 % | 15 % |
 | Poor outline, or split | 4 % | 3 % |
 
+The same count for the first and the best model so far (29 December 2026, dev region). The exact definition is `fates` in
+`scripts/render_regions.py`; it repeats the table above. The splitting settings of `zoom2-height` (8 views) were chosen on this
+region, so its numbers are slightly too good.
+
+| | Planes: `baseline-f1` | Planes: `zoom2-height` | Sections: `baseline-f1` | Sections: `zoom2-height` |
+|---|---|---|---|---|
+| Found | 37 % | 49 % | 33 % | 49 % |
+| Merged with a neighbour | 44 % | 33 % | 47 % | 32 % |
+| Seen as ground | 11 % | 10 % | 15 % | 13 % |
+| Poor outline, or split | 8 % | 8 % | 5 % | 6 % |
+
 F1 when one part of the prediction is replaced by the truth:
 
 | | Planes | Sections |
