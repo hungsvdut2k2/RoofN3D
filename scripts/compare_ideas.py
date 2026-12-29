@@ -3,7 +3,8 @@
     scripts/colab.sh job ideas scripts/compare_ideas.py --out ../runs/ideas control-42 control-7 cldice-42
 
 A run's name is <what>-<seed>: control, random (random start instead of ImageNet weights) or an idea from
-training/ideas.py. Runs train one after another (--at-once 2 if the GPU has room for two) and are scored
+training/ideas.py. With "full-" in front (full-control-42) it trains on all patches for 35 epochs, see
+docs/experiments/exp03-distance-full.md. Runs train one after another (--at-once 2 if the GPU has room for two) and are scored
 while the next one trains. The settings and the rule for judging are in docs/experiments/exp02-ideas.md.
 Runs that are already in metrics.json are skipped. To see them in Weights & Biases, run this at the same time:
 
@@ -29,14 +30,17 @@ from roof3d.training.ideas import OUTPUTS, edge_evidence
 from roof3d.zoom import class_probabilities
 from tune_decoding import OWN, SOFT, TASKS, score, summarise
 
-COMMON = "--quarter --zoom 2 --height-detail --epochs 16 --lr-drop-after 12 --score-from 16".split()
+SHORT = "--quarter --zoom 2 --height-detail --epochs 16 --lr-drop-after 12 --score-from 16".split()
+# As many epochs as the best model so far. The patience is as long as the training: no run may stop early.
+FULL = "--zoom 2 --height-detail --epochs 35 --lr-drop-after 29 --patience 35".split()
 
 
 def options(name: str, quick: bool) -> list[str]:
-    what, seed = name.rsplit("-", 1)
+    common = FULL if name.startswith("full-") else SHORT
+    what, seed = name.removeprefix("full-").rsplit("-", 1)
     special = {"control": ["--pretrained"], "random": []}
     changed = ["--epochs", "1"] if quick else []
-    return [*COMMON, *changed, "--seed", seed, *special.get(what, ["--pretrained", "--idea", what])]
+    return [*common, *changed, "--seed", seed, *special.get(what, ["--pretrained", "--idea", what])]
 
 
 def train(name: str, out: Path, data_dir: Path, quick: bool) -> None:
