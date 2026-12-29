@@ -37,4 +37,25 @@ reported, but does not decide.
 
 ## Results
 
-Not yet available.
+Finished on 29 December 2026 after about 5 hours. Both runs did all 35 epochs. Dev region, last epoch, 1 view:
+
+| Run | Honest F1 (`shared`) | Planes | Sections | Own splitting (`own`) |
+|---|---|---|---|---|
+| `full-control-42` | .2287 | .2182 | .2392 | |
+| `full-distance-42` | **.2335** | .2242 | .2427 | .2227 |
+| Difference | +.0048 | +.0061 | +.0035 | |
+
+**By the rule this is case 2: unclear.** The gain is less than half of the .011 that chance could explain. It is also five times smaller
+than in the short runs (+.0237).
+
+**There is no new best model.** Both runs are below `zoom2-height` (.236), which was trained in stages. With one seed, that does not show that
+training in stages is better.
+
+What else was seen:
+
+- The plain F1 during training (lines thickened by 6 pixels, not used for judging) was higher with the idea in each of the last five epochs, by .004 to .008. These
+  epochs belong to the same two runs, so they are not independent evidence.
+- Splitting roofs by the idea's own edge map was worse than faint-line splitting, as the table shows.
+
+A possible reason, not tested: the extra output helps most when there is little data or time, and the full training learns the
+same thing without it. Only more seeds can tell a gain of about .005 from chance.
