@@ -104,7 +104,7 @@ def test_scores_of_perfect_masks(split_dir):
     with ProcessPoolExecutor(2) as pool:
         right = evaluation.score_dev_masks(found, split_dir, pool)
         nothing = evaluation.score_dev_masks([], split_dir, pool)
-    assert right["dev_F1"] == right["dev_plane_AP"] == right["dev_section_AR"] == pytest.approx(1)
+    assert [right[name] for name in ("dev_F1", "dev_plane_AP", "dev_section_AR")] == pytest.approx([1, 1, 1])
     assert right["dev_IoU_background"] == right["dev_IoU_segment"] == 1
     assert nothing["dev_F1"] == nothing["dev_IoU_segment"] == 0
 
