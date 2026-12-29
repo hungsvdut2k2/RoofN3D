@@ -55,4 +55,38 @@ A short test on a quarter of the data can miss gains that need long training. A 
 
 ## Results
 
-Not yet available.
+**The edge-distance output is confirmed: .188 on average over two seeds, against .164 without it (+.024, about 14 %).**
+clDice and the embedding did not pass. All scores are honest F1 on the dev region, 1 view.
+
+| Run | Machine | `shared` | Planes | Sections | `own` |
+|---|---|---|---|---|---|
+| `control-42` | Colab | .165 | .155 | .174 | |
+| `control-42-kaggle` | Kaggle | .170 | .163 | .176 | |
+| `control-7` | Kaggle | .159 | .149 | .168 | |
+| `control-1` | Kaggle | .163 | .159 | .168 | |
+| `random-42` | Kaggle | .054 | .054 | .055 | |
+| `cldice-42` | Colab | .163 | .149 | .176 | |
+| `embedding-42` | Kaggle | .131 | .120 | .143 | .054 |
+| **`distance-42-kaggle`** | Kaggle | **.194** | .182 | .206 | .192 |
+| **`distance-7`** | Colab | **.181** | .174 | .188 | .190 |
+
+The controls have a mean of .1640 and a spread of .0109 (.1586 to .1695). Applying the rule:
+
+1. **Can the test see a real gain?** Yes: `random-42` is .104 below the lowest control.
+2. **Which ideas pass?** An idea needs at least .1749. Only `distance` (.1942) does. `cldice` (.1626) is just below the mean of
+   the controls and `embedding` (.1312) is well below the lowest one.
+3. **Repeat:** `distance-7` (.1811) beats `control-7` (.1586), and the mean over both seeds (.1877) is .0237 above the
+   mean of the controls, about twice the spread. **Confirmed.**
+
+What this does not show:
+
+- That the gain survives a full training. These runs saw a quarter of the data for 16 short epochs.
+- That clDice and the embedding cannot work. Each had one seed, one weight and one length.
+- Which splitting is better for `distance`: `own` is lower with seed 42 (.192 against .194) and higher with seed 7 (.190 against .181).
+- Why it helps. Whether fewer neighbouring roofs melt together was not measured.
+
+Departures from the plan, none of which changes a score that was counted:
+
+- The first Colab queue was stopped after `cldice-42`, because Kaggle was already doing the rest. A partial copy of
+  `distance-42` from Colab (about 5 epochs, never scored) is not counted. In Weights & Biases it is marked as stopped.
+- `distance-7` was started before all controls were scored, to save time. The rule then asked for this run anyway.
