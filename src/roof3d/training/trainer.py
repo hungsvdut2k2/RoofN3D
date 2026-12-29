@@ -26,6 +26,16 @@ def pick_device() -> torch.device:
     return torch.device("mps" if torch.backends.mps.is_available() else "cpu")
 
 
+def pick_precision(device: torch.device) -> torch.dtype | None:
+    """Mixed precision: calculate in 16 instead of 32 bits where that is safe. Faster, less memory.
+
+    Older GPUs (T4) only have float16, whose tiny gradients vanish unless a scaler enlarges them.
+    """
+    if device.type != "cuda":
+        return None
+    return torch.bfloat16 if torch.cuda.is_bf16_supported(including_emulation=False) else torch.float16
+
+
 class Trainer:
     def __init__(self, model: torch.nn.Module, config: TrainConfig, device: torch.device | None = None):
         self.config = config
@@ -38,12 +48,7 @@ class Trainer:
         self.best_score = float("-inf")  # highest dev_F1
         self.best_epoch = 0
 
-        # Mixed precision: calculate in 16 instead of 32 bits where that is safe. Faster, less memory.
-        # Older GPUs (T4) only have float16, whose tiny gradients vanish unless a scaler enlarges them.
-        self.amp_dtype = None
-        if self.device.type == "cuda":
-            modern = torch.cuda.is_bf16_supported(including_emulation=False)
-            self.amp_dtype = torch.bfloat16 if modern else torch.float16
+        self.amp_dtype = pick_precision(self.device)
         self.scaler = torch.amp.GradScaler(enabled=self.amp_dtype == torch.float16)
 
     def parameter_groups(self) -> list:

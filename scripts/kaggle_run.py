@@ -14,6 +14,7 @@ import argparse
 import base64
 import io
 import json
+import shlex
 import subprocess
 import tarfile
 import tempfile
@@ -25,7 +26,7 @@ KAGGLE = ["uvx", "kaggle"]
 # This part runs on Kaggle. It prepares the machine with scripts/colab_job.py: what is Google Drive there,
 # is here the output of the "data" job.
 ON_KAGGLE = '''
-import base64, io, os, subprocess, sys, tarfile
+import base64, io, os, subprocess, sys, tarfile, time
 from pathlib import Path
 
 ROOT, OUTPUT, GROUPS = Path("/tmp/roof3d"), Path("/kaggle/working"), {groups!r}
@@ -52,11 +53,21 @@ for gpu, names in enumerate(GROUPS):
     command = [sys.executable, "{script}", "--out", str(ROOT / "runs" / str(gpu)), *names]
     environment = dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu))
     jobs.append(subprocess.Popen(command, cwd=colab_job.CODE, env=environment))
+
+copied = {{}}
+def copy_new_epochs(also_unchanged=False):
+    for run in (ROOT / "runs" / str(gpu) / name for gpu, names in enumerate(GROUPS) for name in names):
+        checkpoint = run / "last.pt"
+        changed = checkpoint.stat().st_mtime_ns if checkpoint.exists() else None
+        if run.is_dir() and (also_unchanged or changed != copied.get(run)):
+            colab_job.copy_run(run, OUTPUT / run.name)
+            copied[run] = changed
+
+while any(job.poll() is None for job in jobs):
+    time.sleep(30)
+    copy_new_epochs()
+copy_new_epochs(also_unchanged=True)
 codes = [job.wait() for job in jobs]
-for gpu, names in enumerate(GROUPS):
-    for name in names:
-        if (ROOT / "runs" / str(gpu) / name).exists():
-            colab_job.copy_run(ROOT / "runs" / str(gpu) / name, OUTPUT / name)
 if any(codes):
     raise SystemExit(f"exit codes {{codes}}")
 '''
@@ -76,7 +87,7 @@ def packed_code() -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("name")
-    parser.add_argument("groups", nargs="*", help="the runs for one GPU, separated by spaces")
+    parser.add_argument("groups", nargs="*", help="the runs for one GPU, separated by spaces, and options for the script")
     parser.add_argument("--script", default="scripts/compare_ideas.py", help="another script with the same arguments")
     args = parser.parse_args()
 
@@ -96,7 +107,7 @@ def main() -> None:
         "kernel_sources": [f"{user}/roof3d-data"] if args.groups else [],
     }
     with tempfile.TemporaryDirectory() as folder:
-        groups = [group.split() for group in args.groups]
+        groups = [shlex.split(group) for group in args.groups]
         Path(folder, "job.py").write_text(ON_KAGGLE.format(groups=groups, script=args.script, code=packed_code()))
         Path(folder, "kernel-metadata.json").write_text(json.dumps(settings))
         subprocess.run([*KAGGLE, "kernels", "push", "-p", folder], check=True)

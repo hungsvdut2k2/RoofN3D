@@ -55,17 +55,17 @@ def options(name: str, quick: bool) -> list[str]:
     return [*common, *changed, "--seed", seed, *special.get(what, ["--pretrained", "--idea", what])]
 
 
-def train(name: str, out: Path, data_dir: Path, quick: bool) -> None:
+def train(name: str, out: Path, data_dir: Path, quick: bool, extra: list[str]) -> None:
     """In its own process. Its output goes to <out>/<name>.log; every epoch is also shown here."""
     command = [sys.executable, "-u", "-m", "roof3d.train", "--data-dir", str(data_dir)]
-    command += ["--run-dir", str(out / name), *options(name, quick)]
+    command += ["--run-dir", str(out / name), *options(name, quick), *extra]
     with (out / f"{name}.log").open("w") as log:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for line in process.stdout:
             log.write(line)
             log.flush()
             if line.startswith("{'epoch'") or "Error" in line:
-                print(name, line[:300].rstrip(), flush=True)
+                print(name, line.rstrip(), flush=True)
         if process.wait():
             raise RuntimeError(f"{name} failed; see {name}.log")
 
@@ -129,6 +129,8 @@ def main() -> None:
     parser.add_argument("--data-dir", type=Path, default=Path("../data/ROOF3D"))
     parser.add_argument("--at-once", type=int, default=1)
     parser.add_argument("--quick", action="store_true", help="one epoch per run, only to check that everything works")
+    small = "more options for roof3d.train, for example for a GPU with less memory: --extra='--batch-size 4 --grad-accum-steps 2'"
+    parser.add_argument("--extra", default="", help=small)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     report_file = args.out / "metrics.json"
@@ -149,7 +151,7 @@ def main() -> None:
 
             def one(name: str):
                 start = time.time()
-                train(name, args.out, args.data_dir, args.quick)
+                train(name, args.out, args.data_dir, args.quick, args.extra.split())
                 return scorings.submit(finish, name, round((time.time() - start) / 60, 1))
 
             jobs = {name: trainings.submit(one, name) for name in args.names if name not in report}

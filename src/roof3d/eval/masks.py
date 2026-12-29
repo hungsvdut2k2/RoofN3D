@@ -11,6 +11,7 @@ from roof3d.data.dataset import Roof3DDataset
 from roof3d.data.tiles import PATCH, STEP, Region
 from roof3d.eval.postprocess import drop_small_sections
 from roof3d.models.mask_former import TASKS, answers
+from roof3d.training.trainer import pick_precision
 from roof3d.zoom import enlarge_ids, enlarge_image
 
 LOWEST_SCORE = 0.05
@@ -70,7 +71,7 @@ def find_roofs(network: Callable, device: torch.device, split_dir: Path, region:
         batch = torch.stack([large[:, zoom * y : zoom * y + PATCH, zoom * x : zoom * x + PATCH] for y, x in places])
         true = torch.stack([item[task] for task in TASKS]).to(device)
         ids = torch.stack([enlarge_ids(true[:, y : y + size, x : x + size], zoom) for y, x in places])
-        with torch.autocast("cuda", torch.bfloat16, enabled=device.type == "cuda"):
+        with torch.autocast("cuda", pick_precision(device), enabled=device.type == "cuda"):
             output = network(batch, ids)
         rows, cols = region.window(patch)
         for (top, left), result in zip(places, answers(output, size), strict=True):
