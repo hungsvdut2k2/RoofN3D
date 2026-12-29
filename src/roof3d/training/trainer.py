@@ -32,7 +32,8 @@ class Trainer:
         self.device = device or pick_device()
         self.model = model.to(self.device)
         self.loss = RoofLoss(config.topo_loss).to(self.device)
-        self.optimizer = torch.optim.AdamW(self.parameter_groups(), config.lr, weight_decay=config.weight_decay)
+        options = {"weight_decay": config.weight_decay, "fused": self.device.type == "cuda"}  # one GPU call for all
+        self.optimizer = torch.optim.AdamW(self.parameter_groups(), config.lr, **options)
         self.epoch = 0  # finished epochs
         self.best_score = float("-inf")  # highest dev_F1
         self.best_epoch = 0

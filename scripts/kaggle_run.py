@@ -49,7 +49,7 @@ colab_job.setup()
 
 jobs = []
 for gpu, names in enumerate(GROUPS):
-    command = [sys.executable, "scripts/compare_ideas.py", "--out", str(ROOT / "runs" / str(gpu)), *names]
+    command = [sys.executable, "{script}", "--out", str(ROOT / "runs" / str(gpu)), *names]
     environment = dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu))
     jobs.append(subprocess.Popen(command, cwd=colab_job.CODE, env=environment))
 codes = [job.wait() for job in jobs]
@@ -68,7 +68,7 @@ def packed_code() -> str:
 
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
-        for name in ("pyproject.toml", "src/roof3d", "scripts"):
+        for name in ("pyproject.toml", "src/roof3d", "scripts", "tests"):
             archive.add(REPO / name, name, filter=wanted)
     return base64.b64encode(buffer.getvalue()).decode()
 
@@ -77,6 +77,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("name")
     parser.add_argument("groups", nargs="*", help="the runs for one GPU, separated by spaces")
+    parser.add_argument("--script", default="scripts/compare_ideas.py", help="another script with the same arguments")
     args = parser.parse_args()
 
     view = subprocess.run([*KAGGLE, "config", "view"], capture_output=True, text=True, check=True).stdout
@@ -96,7 +97,7 @@ def main() -> None:
     }
     with tempfile.TemporaryDirectory() as folder:
         groups = [group.split() for group in args.groups]
-        Path(folder, "job.py").write_text(ON_KAGGLE.format(groups=groups, code=packed_code()))
+        Path(folder, "job.py").write_text(ON_KAGGLE.format(groups=groups, script=args.script, code=packed_code()))
         Path(folder, "kernel-metadata.json").write_text(json.dumps(settings))
         subprocess.run([*KAGGLE, "kernels", "push", "-p", folder], check=True)
 
